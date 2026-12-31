@@ -1,123 +1,131 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/bg_card"
-    android:gravity="center_horizontal"
-    android:minWidth="300dp"
-    android:orientation="vertical"
-    android:paddingStart="22dp"
-    android:paddingTop="22dp"
-    android:paddingEnd="22dp"
-    android:paddingBottom="20dp">
-
-    <FrameLayout
-        android:layout_width="88dp"
-        android:layout_height="88dp">
-
-        <dev.tinyasr.app.PulseRingsView
-            android:id="@+id/srPulseRings"
-            android:layout_width="88dp"
-            android:layout_height="88dp" />
-
-        <FrameLayout
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:layout_gravity="center"
-            android:background="@drawable/bg_logo_tile">
-
-            <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
-                android:layout_gravity="center"
-                android:contentDescription="@string/app_name"
-                android:src="@drawable/ic_mic" />
-        </FrameLayout>
-    </FrameLayout>
-
-    <TextView
-        android:id="@+id/srPrompt"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="center"
-        android:text="@string/sr_default_prompt"
-        android:textColor="@color/on_surface"
-        android:textSize="18sp" />
-
-    <TextView
-        android:id="@+id/srStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:gravity="center"
-        android:text="@string/live_starting"
-        android:textColor="@color/on_surface_muted"
-        android:textSize="12.5sp" />
-
-    <dev.tinyasr.app.WaveformView
-        android:id="@+id/srWaveform"
-        android:layout_width="match_parent"
-        android:layout_height="44dp"
-        android:layout_marginTop="14dp"
-        android:background="@drawable/bg_waveform_stage"
-        android:paddingStart="12dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="12dp"
-        android:paddingBottom="6dp" />
+    android:fillViewport="false"
+    android:overScrollMode="ifContentScrolls"
+    android:scrollbars="none">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_transcript_well"
+        android:background="@drawable/bg_card"
+        android:gravity="center_horizontal"
+        android:minWidth="296dp"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:paddingStart="22dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="20dp">
+
+        <FrameLayout
+            android:layout_width="90dp"
+            android:layout_height="90dp">
+
+            <dev.tinyasr.app.PulseRingsView
+                android:id="@+id/srPulseRings"
+                android:layout_width="90dp"
+                android:layout_height="90dp" />
+
+            <FrameLayout
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_logo_tile">
+
+                <ImageView
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@string/app_name"
+                    android:src="@drawable/ic_mic" />
+            </FrameLayout>
+        </FrameLayout>
 
         <TextView
-            android:id="@+id/srText"
+            android:id="@+id/srPrompt"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:lineSpacingMultiplier="1.35"
-            android:maxLines="5"
-            android:minHeight="48dp"
+            android:layout_marginTop="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:text="@string/sr_default_prompt"
             android:textColor="@color/on_surface"
-            android:textSize="16sp" />
+            android:textSize="18sp" />
 
         <TextView
-            android:id="@+id/srPartial"
+            android:id="@+id/srStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:ellipsize="start"
-            android:maxLines="2"
-            android:textColor="@color/brand_bright"
-            android:textSize="15sp"
-            android:textStyle="italic" />
-    </LinearLayout>
+            android:gravity="center"
+            android:text="@string/live_starting"
+            android:textColor="@color/on_surface_muted"
+            android:textSize="12.5sp" />
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:orientation="horizontal">
+        <dev.tinyasr.app.WaveformView
+            android:id="@+id/srWaveform"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_waveform_stage"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp" />
 
-        <Button
-            android:id="@+id/srCancelBtn"
-            style="@style/ButtonSecondary"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/cancel" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_transcript_well"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-        <Button
-            android:id="@+id/srDoneBtn"
-            style="@style/ButtonPrimary"
-            android:layout_width="0dp"
+            <TextView
+                android:id="@+id/srText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingMultiplier="1.35"
+                android:maxLines="5"
+                android:minHeight="48dp"
+                android:textColor="@color/on_surface"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/srPartial"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:ellipsize="start"
+                android:maxLines="2"
+                android:textColor="@color/brand_bright"
+                android:textSize="15sp"
+                android:textStyle="italic" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:text="@string/sr_done" />
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/srCancelBtn"
+                style="@style/ButtonSecondary"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/cancel" />
+
+            <Button
+                android:id="@+id/srDoneBtn"
+                style="@style/ButtonPrimary"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:text="@string/sr_done" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</ScrollView>

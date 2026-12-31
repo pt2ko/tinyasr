@@ -39,19 +39,27 @@ jobs:
           fi
           yes | "$SDKMGR" --licenses > /dev/null || true
           "$SDKMGR" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.0.12077973" >> "$GITHUB_ENV"
 
       # Reuse the exact same keystore every run so updates install in-place
-      # with zero uninstall required. Never silently generate a random key!
+      # with zero uninstall required. Supports GitHub secret, base64 file,
+      # or committed keystore; fails with a clear annotation if all are absent.
       - name: Restore and verify signing keystore
+        env:
+          KEYSTORE_SECRET: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ -n "$KEYSTORE_SECRET" ]; then
+            printf '%s' "$KEYSTORE_SECRET" | tr -d '\r\n ' | base64 -d > debug.keystore
+            echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64."
           fi
-          if [ ! -f debug.keystore ]; then
-            echo "ERROR: debug.keystore and debug.keystore.base64 are both missing — refusing to generate a random signing key (that would break in-place updates)." >&2
+          if [ ! -s debug.keystore ]; then
+            echo "::error::Missing signing keystore (debug.keystore, debug.keystore.base64, or DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random key because that breaks in-place updates."
             exit 1
           fi
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|Owner:"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|Owner:" || true
 
       - name: Ensure scripts are executable
         run: chmod +x gradlew scripts/build-engine.sh scripts/check-layout.sh
@@ -59,16 +67,28 @@ jobs:
       # Builds the tinyasr engine for arm64-v8a and stages libtinyasr.a so
       # Gradle compiles libtinyasr_jni.so automatically.
       - name: Build native engine (arm64-v8a)
-        run: scripts/build-engine.sh
+        run: |
+          scripts/build-engine.sh || {
+            echo "::error::Native engine build failed (scripts/build-engine.sh). Check Rust/NDK output above."
+            exit 1
+          }
 
       - name: Check layouts
-        run: scripts/check-layout.sh
+        run: |
+          scripts/check-layout.sh || {
+            echo "::error::Layout check failed (scripts/check-layout.sh)."
+            exit 1
+          }
 
       - name: Assemble Android 15 ARM64 APK
         run: |
-          VC=$((1000 + ${{ github.run_number }}))
-          VN="3.6.${{ github.run_number }}"
-          gradle assembleDebug -PversionCode="$VC" -PversionName="$VN" --no-daemon
+          VC=$((1100 + ${{ github.run_number }}))
+          VN="3.7.${{ github.run_number }}"
+          echo "Building versionCode=$VC versionName=$VN"
+          ./gradlew assembleDebug -PversionCode="$VC" -PversionName="$VN" --no-daemon --stacktrace || {
+            echo "::error::Gradle assembleDebug failed."
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v7
         with:

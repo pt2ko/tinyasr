@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -61,6 +62,7 @@ class SpeechRecognizeActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_speech_recognize)
         setFinishOnTouchOutside(true)
+        applyDialogWidth()
 
         prefs = Prefs(this)
         promptView = findViewById(R.id.srPrompt)
@@ -94,6 +96,18 @@ class SpeechRecognizeActivity : Activity() {
             return
         }
         startListening()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyDialogWidth()
+    }
+
+    private fun applyDialogWidth() {
+        val dm = resources.displayMetrics
+        val maxPx = (480f * dm.density).toInt()
+        val targetWidth = minOf((dm.widthPixels * 0.90f).toInt(), maxPx).coerceAtLeast(1)
+        window?.setLayout(targetWidth, WindowManager.LayoutParams.WRAP_CONTENT)
     }
 
     override fun onRequestPermissionsResult(

@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -55,8 +56,15 @@ class MainActivity : Activity() {
     private val packFiles = ArrayList<File>()
     private val langCodes = ArrayList<String>()
 
+    private lateinit var ambientAurora: AmbientAuroraView
     private lateinit var rootScroll: View
     private lateinit var contentColumn: ViewGroup
+    private lateinit var adaptiveTopRow: LinearLayout
+    private lateinit var adaptiveBottomRow: LinearLayout
+    private lateinit var studioCard: View
+    private lateinit var resultCard: View
+    private lateinit var modelsCard: View
+    private lateinit var moreCard: View
     private lateinit var headerPulseRings: PulseRingsView
     private lateinit var statusDot: View
     private lateinit var crashCard: View
@@ -115,11 +123,13 @@ class MainActivity : Activity() {
     @Volatile
     private var transcribingFile = false
 
+    private var uiBusy = false
+
     private val liveCommitted = StringBuilder()
     private val liveQueue = ConcurrentLinkedQueue<FloatArray>()
     private val liveDraining = AtomicBoolean(false)
     private var liveDcBlocker = AudioDsp.DcBlocker(16000)
-    private var liveEnhance = true
+    private var liveEnhance = false
 
     private lateinit var prefs: Prefs
     private var lastCrashTrace: String? = null
@@ -153,6 +163,7 @@ class MainActivity : Activity() {
 
         bindViews()
         applySystemInsets()
+        applyAdaptiveLayout(resources.configuration)
         showLastCrashIfPresent()
 
         val last = prefs.lastText()
@@ -195,9 +206,76 @@ class MainActivity : Activity() {
         handleShareIntent(intent)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyAdaptiveLayout(newConfig)
+        window?.decorView?.let { applyDarkBarIcons(it) }
+        rootScroll.requestApplyInsets()
+    }
+
+    private fun applyAdaptiveLayout(config: Configuration) {
+        val density = resources.displayMetrics.density
+        val gapPx = (12f * density).toInt()
+        val isWide = config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            config.screenWidthDp >= 600
+
+        if (isWide) {
+            adaptiveTopRow.orientation = LinearLayout.HORIZONTAL
+            studioCard.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f
+            )
+            resultCard.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.12f
+            ).apply { marginStart = gapPx }
+
+            adaptiveBottomRow.orientation = LinearLayout.HORIZONTAL
+            modelsCard.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.15f
+            )
+            moreCard.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                0.85f
+            ).apply { marginStart = gapPx }
+        } else {
+            adaptiveTopRow.orientation = LinearLayout.VERTICAL
+            studioCard.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            resultCard.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = gapPx }
+
+            adaptiveBottomRow.orientation = LinearLayout.VERTICAL
+            modelsCard.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            moreCard.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = gapPx }
+        }
+    }
+
     private fun bindViews() {
+        ambientAurora = findViewById(R.id.ambientAurora)
         rootScroll = findViewById(R.id.rootScroll)
         contentColumn = findViewById(R.id.contentColumn)
+        adaptiveTopRow = findViewById(R.id.adaptiveTopRow)
+        adaptiveBottomRow = findViewById(R.id.adaptiveBottomRow)
+        studioCard = findViewById(R.id.studioCard)
+        resultCard = findViewById(R.id.resultCard)
+        modelsCard = findViewById(R.id.modelsCard)
+        moreCard = findViewById(R.id.moreCard)
         headerPulseRings = findViewById(R.id.headerPulseRings)
         statusDot = findViewById(R.id.statusDot)
         crashCard = findViewById(R.id.crashCard)
@@ -292,6 +370,7 @@ class MainActivity : Activity() {
 
         enhanceToggleBtn.setOnClickListener {
             UiMotion.haptic(it)
+            UiMotion.pop(it)
             val next = !prefs.audioEnhance()
             prefs.setAudioEnhance(next)
             updateEnhanceToggle(next)
@@ -314,12 +393,14 @@ class MainActivity : Activity() {
 
     private fun selectBeam(view: View, beam: Int) {
         UiMotion.haptic(view)
+        UiMotion.pop(view)
         prefs.setBeamMode(beam)
         updateBeamSegments(beam)
     }
 
     private fun selectThreads(view: View, threads: Int) {
         UiMotion.haptic(view)
+        UiMotion.pop(view)
         prefs.setThreadCount(threads)
         Engine.get().setThreads(threads)
         updateThreadSegments(threads)
@@ -483,7 +564,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateCompatibilityStatus(pack: File) {
-        if (live || recorder.isRecording || progressRow.visibility == View.VISIBLE) return
+        if (live || recorder.isRecording || uiBusy) return
         val engineReady = TinyAsr.isAvailable
         val vadReady = ModelStore.hasVad(this)
         val packVer = ModelStore.tzfVersion(pack)
@@ -545,6 +626,28 @@ class MainActivity : Activity() {
         updateDotPulse(isBusySession)
         headerPulseRings.setAccentColor(dotColor)
         headerPulseRings.setActive(isBusySession)
+        when {
+            recorder.isRecording -> ambientAurora.setPalette(
+                getColor(R.color.accent_record),
+                getColor(R.color.brand),
+                boosted = true
+            )
+            live -> ambientAurora.setPalette(
+                getColor(R.color.accent_live),
+                getColor(R.color.brand),
+                boosted = true
+            )
+            transcribingFile -> ambientAurora.setPalette(
+                getColor(R.color.brand_bright),
+                getColor(R.color.brand_deep),
+                boosted = true
+            )
+            else -> ambientAurora.setPalette(
+                getColor(R.color.brand),
+                getColor(R.color.accent_live),
+                boosted = false
+            )
+        }
     }
 
     private fun animateCardsEntrance() {
@@ -1263,10 +1366,10 @@ class MainActivity : Activity() {
                         isCancelled = { engine.cancelFileFlag.get() },
                         onProgress = { pct, partialText ->
                             postUi {
-                                if (transcribingFile && progressRow.visibility == View.VISIBLE) {
+                                if (transcribingFile && uiBusy) {
                                     progress.isIndeterminate = false
                                     progress.max = 100
-                                    progress.progress = pct
+                                    UiMotion.animateProgress(progress, pct)
                                     statusView.text = getString(R.string.transcribing_pct, pct)
                                     if (partialText.isNotEmpty()) {
                                         outView.text = partialText
@@ -1624,7 +1727,11 @@ class MainActivity : Activity() {
     }
 
     private fun setWaveformActive(active: Boolean) {
-        waveform.visibility = if (active) View.VISIBLE else View.GONE
+        if (active) {
+            UiMotion.showAnimated(waveform)
+        } else {
+            UiMotion.hideAnimated(waveform)
+        }
         waveform.setActive(active)
     }
 
@@ -1644,23 +1751,24 @@ class MainActivity : Activity() {
         ui.removeCallbacks(timerTick)
         sessionStartMs = SystemClock.elapsedRealtime()
         timerBadge.text = "00:00"
-        timerBadge.visibility = View.VISIBLE
+        UiMotion.showAnimated(timerBadge)
         ui.postDelayed(timerTick, 1000L)
     }
 
     private fun stopTimer() {
         ui.removeCallbacks(timerTick)
-        timerBadge.visibility = View.GONE
+        UiMotion.hideAnimated(timerBadge)
     }
 
     private fun setBusy(isBusy: Boolean, status: String?, cancellable: Boolean = false) {
+        uiBusy = isBusy
         if (isBusy) {
             progress.isIndeterminate = true
-            progressRow.visibility = View.VISIBLE
+            UiMotion.showAnimated(progressRow)
             cancelBtn.visibility = if (cancellable) View.VISIBLE else View.GONE
             cancelBtn.isEnabled = cancellable
         } else {
-            progressRow.visibility = View.GONE
+            UiMotion.hideAnimated(progressRow)
             cancelBtn.visibility = View.GONE
             progress.isIndeterminate = true
         }
@@ -1686,7 +1794,7 @@ class MainActivity : Activity() {
         val lidReady = ModelStore.hasLid(this)
         val parReady = ModelStore.hasPar(this)
         val isRecording = recorder.isRecording
-        val busy = progressRow.visibility == View.VISIBLE
+        val busy = uiBusy
         val canStart = engineReady && !prefs.safeMode() && packFiles.isNotEmpty() &&
             vadReady && !isRecording && !live && !busy
 

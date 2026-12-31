@@ -13,8 +13,8 @@ import kotlin.math.abs
 
 /**
  * Lightweight 120 Hz-friendly AMOLED audio waveform visualizer backed by real
- * microphone RMS levels, with a cached vertical gradient shader and subtle OLED
- * glow halo. Zero per-frame allocations.
+ * microphone RMS levels, with a cached vertical gradient shader, soft OLED
+ * glow halo, and subtle center baseline. Zero per-frame allocations.
  */
 class WaveformView @JvmOverloads constructor(
     context: Context,
@@ -22,7 +22,7 @@ class WaveformView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    private val barCount = 28
+    private val barCount = 30
     private val levels = FloatArray(barCount)
     private val targetLevels = FloatArray(barCount)
     private var barColor = context.getColor(R.color.accent_live)
@@ -34,6 +34,10 @@ class WaveformView @JvmOverloads constructor(
     }
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+    }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * context.resources.displayMetrics.density
     }
     private val rect = RectF()
     private val glowRect = RectF()
@@ -48,7 +52,7 @@ class WaveformView @JvmOverloads constructor(
                 val cur = levels[i]
                 val tgt = targetLevels[i]
                 val next = if (tgt > cur) {
-                    cur + (tgt - cur) * 0.44f
+                    cur + (tgt - cur) * 0.45f
                 } else {
                     cur + (tgt - cur) * 0.16f
                 }
@@ -109,7 +113,7 @@ class WaveformView @JvmOverloads constructor(
             cachedShader = null
             return
         }
-        val peak = blendTowardWhite(barColor, 0.36f)
+        val peak = blendTowardWhite(barColor, 0.40f)
         cachedShader = LinearGradient(
             0f, paddingTop.toFloat(),
             0f, (h - paddingBottom).toFloat(),
@@ -142,12 +146,16 @@ class WaveformView @JvmOverloads constructor(
         val h = height.toFloat() - paddingTop - paddingBottom
         if (w <= 0f || h <= 0f) return
 
+        val cy = paddingTop + h / 2f
+        linePaint.color = if (active) barColor else idleColor
+        linePaint.alpha = if (active) 46 else 36
+        canvas.drawLine(paddingLeft.toFloat(), cy, (width - paddingRight).toFloat(), cy, linePaint)
+
         val slot = w / barCount
         val barWidth = (slot * 0.52f).coerceAtLeast(2f * density).coerceAtMost(slot - 1.5f * density)
         val radius = barWidth / 2f
         val minBar = 3f * density
-        val glowPad = 1.6f * density
-        val cy = paddingTop + h / 2f
+        val glowPad = 1.8f * density
 
         for (i in 0 until barCount) {
             val energy = levels[i].coerceIn(0f, 1f)
@@ -156,10 +164,10 @@ class WaveformView @JvmOverloads constructor(
             val top = cy - barH / 2f
             val bottom = cy + barH / 2f
 
-            if (energy > 0.14f) {
+            if (energy > 0.12f) {
                 glowRect.set(left - glowPad, top - glowPad, left + barWidth + glowPad, bottom + glowPad)
                 glowPaint.color = barColor
-                glowPaint.alpha = (energy * 52f).toInt().coerceIn(0, 52)
+                glowPaint.alpha = (energy * 62f).toInt().coerceIn(0, 62)
                 canvas.drawRoundRect(glowRect, radius + glowPad, radius + glowPad, glowPaint)
             }
 
@@ -167,7 +175,7 @@ class WaveformView @JvmOverloads constructor(
             if (energy > 0.04f) {
                 paint.shader = cachedShader
                 paint.color = barColor
-                paint.alpha = (150 + (energy * 105f).toInt()).coerceIn(0, 255)
+                paint.alpha = (155 + (energy * 100f).toInt()).coerceIn(0, 255)
             } else {
                 paint.shader = null
                 paint.color = idleColor

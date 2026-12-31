@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/rootScroll"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background"
-    android:clipToPadding="false"
-    android:fillViewport="true"
-    android:overScrollMode="ifContentScrolls"
-    android:scrollbars="none">
+    android:background="@color/background">
+
+    <dev.tinyasr.app.AmbientAuroraView
+        android:id="@+id/ambientAurora"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <ScrollView
+        android:id="@+id/rootScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:overScrollMode="ifContentScrolls"
+        android:scrollbars="none">
 
     <LinearLayout
         android:id="@+id/contentColumn"
@@ -168,11 +177,20 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Studio Hero Card (no animateLayoutChanges to prevent ScrollView relayout jank) -->
+        <!-- Adaptive row: stacked in Portrait, side-by-side in Landscape -->
         <LinearLayout
-            style="@style/Card"
+            android:id="@+id/adaptiveTopRow"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:orientation="vertical">
+
+            <!-- Studio Hero Card (no animateLayoutChanges to prevent ScrollView relayout jank) -->
+            <LinearLayout
+                android:id="@+id/studioCard"
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -436,14 +454,24 @@
                     android:gravity="center"
                     android:text="@string/share" />
             </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
 
-        <!-- Engine & Models Card -->
+        <!-- Adaptive row: stacked in Portrait, side-by-side in Landscape -->
         <LinearLayout
-            style="@style/Card"
+            android:id="@+id/adaptiveBottomRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="12dp"
+            android:baselineAligned="false"
+            android:orientation="vertical">
+
+            <!-- Engine & Models Card -->
+            <LinearLayout
+                android:id="@+id/modelsCard"
+                style="@style/Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -737,6 +765,7 @@
 
         <!-- Compact More / utilities row -->
         <LinearLayout
+            android:id="@+id/moreCard"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -798,6 +827,8 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -807,4 +838,5 @@
             android:textColor="@color/on_surface_subtle"
             android:textSize="11sp" />
     </LinearLayout>
-</ScrollView>
+    </ScrollView>
+</FrameLayout>
