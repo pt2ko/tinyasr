@@ -9,6 +9,7 @@
     <string name="section_transcribe">Transcribe</string>
     <string name="section_transcript">Transcript</string>
     <string name="section_system">System</string>
+    <string name="section_crash">Previous crash captured</string>
     <string name="label_pack">Model pack (.tzf / .tzf.gz)</string>
     <string name="label_language">Language</string>
 
@@ -18,7 +19,14 @@
     <string name="badge_vad_ok">VAD ready</string>
     <string name="badge_vad_missing">VAD missing</string>
     <string name="badge_packs_none">No packs</string>
-    <string name="badge_packs_count">%1$d pack(s)</string>
+    <plurals name="badge_packs_count">
+        <item quantity="one">%1$d pack</item>
+        <item quantity="other">%1$d packs</item>
+    </plurals>
+    <plurals name="word_count">
+        <item quantity="one">%1$d word</item>
+        <item quantity="other">%1$d words</item>
+    </plurals>
 
     <!-- actions -->
     <string name="audio_file">File</string>
@@ -35,6 +43,8 @@
     <string name="remove_models">Remove models</string>
     <string name="remove_models_message">Deletes the installed .tzf packs, tinylid.bin, and silero_vad.onnx from internal storage.</string>
     <string name="copy_log">Copy log</string>
+    <string name="copy_crash">Copy crash</string>
+    <string name="dismiss">Dismiss</string>
     <string name="enable_models">Enable models</string>
     <string name="remove">Remove</string>
 
@@ -52,7 +62,7 @@
     <string name="live_silent">Live — listening…</string>
     <string name="meta_live">live session</string>
     <string name="meta_file">%1$s · decode %2$d ms · transcribe %3$d ms</string>
-    <string name="meta_local">AMOLED dark · processed on device · nothing uploaded</string>
+    <string name="meta_local">AMOLED pitch black · processed on device · zero network</string>
 
     <!-- status -->
     <string name="preparing">Preparing…</string>
@@ -75,6 +85,7 @@
     <!-- results -->
     <string name="copied">Copied to clipboard</string>
     <string name="log_copied">Log copied to clipboard</string>
+    <string name="crash_copied">Crash trace copied to clipboard</string>
     <string name="saved">Saved</string>
     <string name="imported">Imported %1$d file(s)</string>
     <string name="nothing_to_save">Nothing to save</string>
@@ -84,7 +95,7 @@
     <!-- explainer -->
     <string name="how_it_works">How it works</string>
     <string name="about_text">
-        <b>Models</b> — import any .tzf or .tzf.gz pack plus silero_vad.onnx (you can also Share / Open with directly from Files or Telegram). Packs survive app updates.\n\n
+        <b>Models</b> — import any .tzf or .tzf.gz pack plus silero_vad.onnx (or Share / Open with directly from Files or Telegram). Packs survive app updates.\n\n
         <b>File</b> — pick any audio format (m4a, mp3, ogg, wav, flac…).\n
         <b>Record</b> — capture speech and transcribe in full context.\n
         <b>Live</b> — real-time streaming captions as you speak.\n

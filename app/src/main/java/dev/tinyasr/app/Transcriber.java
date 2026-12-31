@@ -143,7 +143,13 @@ public final class Transcriber {
             while (p + 8 <= off) {
                 int id = fourcc(all, p);
                 int chunk = le32(all, p + 4);
+                if (chunk < 0) {
+                    break;
+                }
                 if (id == fourcc("fmt ")) {
+                    if (p + 24 > off) {
+                        return decodeWithPlatform(audio);
+                    }
                     int fmt = le16(all, p + 8);
                     channels = le16(all, p + 10);
                     rate = le32(all, p + 12);
@@ -154,14 +160,20 @@ public final class Transcriber {
                     }
                 } else if (id == fourcc("data")) {
                     dataOff = p + 8;
-                    dataLen = chunk < 0 ? off - dataOff : Math.min(chunk, off - dataOff);
+                    dataLen = Math.min(chunk, off - dataOff);
                 }
-                p += 8 + chunk + (chunk & 1);
+                long next = (long) p + 8 + chunk + (chunk & 1);
+                if (next <= p || next > off) {
+                    break;
+                }
+                p = (int) next;
             }
-            if (dataOff < 0 || channels < 1) {
+            int bytesPerSample = bits / 8;
+            int bytesPerFrame = bytesPerSample * channels;
+            if (dataOff < 0 || channels < 1 || bytesPerSample < 1 || bytesPerFrame < 1 || dataLen < bytesPerFrame) {
                 return decodeWithPlatform(audio);
             }
-            float[] mono = new float[dataLen / ((bits / 8) * channels)];
+            float[] mono = new float[dataLen / bytesPerFrame];
             ByteBuffer bb = ByteBuffer.wrap(all, dataOff, dataLen).order(ByteOrder.LITTLE_ENDIAN);
             for (int i = 0; i < mono.length; i++) {
                 float sum = 0;
@@ -276,25 +288,33 @@ public final class Transcriber {
         }
     }
 
-    /** Converts the decoder's output (PCM16 or float PCM) to 16 kHz mono float. */
+    private static int channelCount(MediaFormat format) {
+        try {
+            return Math.max(1, format.getInteger(MediaFormat.KEY_CHANNEL_COUNT));
+        } catch (Exception e) {
+            return 1;
+        }
+    }
+
+    /** Converts the decoder's output (PCM16 or float PCM, mono or multi-channel) to 16 kHz mono float. */
     private static float[] resamplePcm(byte[] bytes, int length, MediaFormat format) {
         String mime = mime(format);
-        boolean isFloat = mime != null && ("audio/raw".equals(mime) || mime.contains("float"));
-        float[] mono;
-        if (isFloat && length >= 4) {
-            int n = length / 4;
-            mono = new float[n];
-            ByteBuffer bb = ByteBuffer.wrap(bytes, 0, length).order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < n; i++) {
-                mono[i] = bb.getFloat();
+        boolean isFloat = mime != null && mime.contains("float");
+        int channels = channelCount(format);
+        int sampleBytes = isFloat ? 4 : 2;
+        int frameBytes = sampleBytes * channels;
+        if (length < frameBytes) {
+            return new float[0];
+        }
+        int frames = length / frameBytes;
+        float[] mono = new float[frames];
+        ByteBuffer bb = ByteBuffer.wrap(bytes, 0, frames * frameBytes).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < frames; i++) {
+            float sum = 0f;
+            for (int c = 0; c < channels; c++) {
+                sum += isFloat ? bb.getFloat() : bb.getShort() / 32768f;
             }
-        } else {
-            int n = length / 2;
-            mono = new float[n];
-            ByteBuffer bb = ByteBuffer.wrap(bytes, 0, length).order(ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < n; i++) {
-                mono[i] = bb.getShort() / 32768f;
-            }
+            mono[i] = sum / channels;
         }
         return resampleLinear(mono, sampleRate(format), RATE);
     }

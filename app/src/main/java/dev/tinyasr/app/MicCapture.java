@@ -43,13 +43,23 @@ public final class MicCapture {
             record = null;
             throw new IllegalStateException("microphone unavailable");
         }
+        try {
+            record.startRecording();
+        } catch (Throwable t) {
+            record.release();
+            record = null;
+            throw new IllegalStateException("could not start microphone: " + t.getMessage(), t);
+        }
         running = true;
-        record.startRecording();
         thread = new Thread(() -> {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
             byte[] buf = new byte[Engine.CHUNK_SAMPLES * 2];
             while (running) {
-                int n = record.read(buf, 0, buf.length);
+                AudioRecord rec = record;
+                if (rec == null) {
+                    break;
+                }
+                int n = rec.read(buf, 0, buf.length);
                 if (n <= 0) {
                     continue;
                 }

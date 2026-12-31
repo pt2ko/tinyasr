@@ -22,8 +22,10 @@ public final class TinyAsr {
         try {
             System.loadLibrary("tinyasr_jni");
             loaded = true;
-        } catch (UnsatisfiedLinkError e) {
-            err = "native tinyasr_jni library is not bundled in this build";
+        } catch (Throwable t) {
+            String msg = t.getMessage();
+            err = "Native tinyasr_jni engine unavailable"
+                    + (msg == null || msg.isEmpty() ? "" : " (" + msg + ")");
         }
         NATIVE_LOADED = loaded;
         LOAD_ERROR = err;

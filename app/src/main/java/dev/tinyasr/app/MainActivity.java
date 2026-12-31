@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
@@ -50,7 +51,6 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 1003;
     private static final int REQ_SAVE = 1004;
 
-    /** "Auto": let the engine pick among the pack's languages. */
     private static final String AUTO = "auto (detect)";
     private static final String AUTO_CODE = "auto";
 
@@ -62,9 +62,15 @@ public class MainActivity extends Activity {
 
     private View rootScroll;
     private View contentColumn;
+    private View statusDot;
+    private View crashCard;
+    private TextView crashSummary;
+    private Button copyCrashBtn;
+    private Button dismissCrashBtn;
     private TextView engineBadge;
     private TextView vadBadge;
     private TextView packBadge;
+    private TextView wordCountView;
     private Spinner packView;
     private Spinner langView;
     private Button pickView;
@@ -91,20 +97,29 @@ public class MainActivity extends Activity {
     private final AtomicInteger liveQueued = new AtomicInteger();
 
     private Prefs prefs;
+    private String lastCrashTrace;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        configureAmoledEdgeToEdge();
+        // Set content BEFORE touching WindowInsetsController (calling it before
+        // setContentView crashes or corrupts DecorView on Android 15 / One UI 7).
         setContentView(R.layout.activity_main);
+        configureAmoledEdgeToEdge();
 
         prefs = new Prefs(this);
 
         rootScroll = findViewById(R.id.rootScroll);
         contentColumn = findViewById(R.id.contentColumn);
+        statusDot = findViewById(R.id.statusDot);
+        crashCard = findViewById(R.id.crashCard);
+        crashSummary = findViewById(R.id.crashSummary);
+        copyCrashBtn = findViewById(R.id.copyCrashBtn);
+        dismissCrashBtn = findViewById(R.id.dismissCrashBtn);
         engineBadge = findViewById(R.id.engineBadge);
         vadBadge = findViewById(R.id.vadBadge);
         packBadge = findViewById(R.id.packBadge);
+        wordCountView = findViewById(R.id.wordCount);
         packView = findViewById(R.id.pack);
         langView = findViewById(R.id.lang);
         pickView = findViewById(R.id.pick);
@@ -127,12 +142,12 @@ public class MainActivity extends Activity {
         requireViews();
         applySystemInsets();
 
-        if (prefs.lastText().isEmpty()) {
-            outView.setText(getString(R.string.empty_state));
-        } else {
-            outView.setText(prefs.lastText());
-        }
+        showLastCrashIfPresent();
+
+        String last = prefs.lastText();
+        outView.setText(last.isEmpty() ? getString(R.string.empty_state) : last);
         metaView.setText(prefs.lastMeta());
+        updateWordCount();
 
         String inflight = prefs.takeInflight();
         if (inflight != null) {
@@ -152,6 +167,12 @@ public class MainActivity extends Activity {
         removeView.setOnClickListener(v -> confirmRemoveModels());
         enableView.setOnClickListener(v -> enableModels());
         sttView.setOnClickListener(v -> openSttSettings());
+        copyCrashBtn.setOnClickListener(v -> copyCrashTrace());
+        dismissCrashBtn.setOnClickListener(v -> {
+            TinyAsrApp.clearLastCrash(this);
+            lastCrashTrace = null;
+            crashCard.setVisibility(View.GONE);
+        });
 
         packView.setOnItemSelectedListener(new SimpleItemSelected() {
             @Override
@@ -178,20 +199,44 @@ public class MainActivity extends Activity {
             } catch (Throwable t) {
                 Log.e(TAG, "bundled model install failed", t);
             }
-            ui.post(this::refreshModels);
+            postUi(this::refreshModels);
         });
         handleShareIntent(getIntent());
     }
 
-    /** Enforces pure pitch-black edge-to-edge system bars for Android 15 / One UI 7. */
+    /** Safely configures pure AMOLED edge-to-edge bars AFTER setContentView(). */
     private void configureAmoledEdgeToEdge() {
-        Window window = getWindow();
-        window.setDecorFitsSystemWindows(false);
-        WindowInsetsController controller = window.getInsetsController();
-        if (controller != null) {
-            controller.setSystemBarsAppearance(0,
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        try {
+            Window window = getWindow();
+            if (window == null) {
+                return;
+            }
+            window.setDecorFitsSystemWindows(false);
+            View decor = window.getDecorView();
+            if (decor == null) {
+                return;
+            }
+            applyDarkBarIcons(decor);
+            decor.post(() -> {
+                if (!isDestroyed()) {
+                    applyDarkBarIcons(decor);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "edge-to-edge setup skipped", t);
+        }
+    }
+
+    private static void applyDarkBarIcons(View decor) {
+        try {
+            WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } catch (Throwable ignored) {
+            // Never crash on vendor WindowInsetsController quirks.
         }
     }
 
@@ -203,7 +248,9 @@ public class MainActivity extends Activity {
 
         rootScroll.setOnApplyWindowInsetsListener((v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    WindowInsets.Type.systemBars()
+                            | WindowInsets.Type.displayCutout()
+                            | WindowInsets.Type.ime());
             contentColumn.setPadding(
                     baseLeft + insets.left,
                     baseTop + insets.top,
@@ -212,6 +259,25 @@ public class MainActivity extends Activity {
             return WindowInsets.CONSUMED;
         });
         rootScroll.requestApplyInsets();
+    }
+
+    private void showLastCrashIfPresent() {
+        lastCrashTrace = TinyAsrApp.readLastCrash(this);
+        if (lastCrashTrace != null && !lastCrashTrace.trim().isEmpty()) {
+            crashSummary.setText(lastCrashTrace.trim());
+            crashCard.setVisibility(View.VISIBLE);
+        } else {
+            crashCard.setVisibility(View.GONE);
+        }
+    }
+
+    private void copyCrashTrace() {
+        if (lastCrashTrace == null || lastCrashTrace.isEmpty()) {
+            return;
+        }
+        if (copyToClipboard("tinyasr crash", lastCrashTrace)) {
+            toast(R.string.crash_copied);
+        }
     }
 
     @Override
@@ -223,17 +289,27 @@ public class MainActivity extends Activity {
 
     // --- model management ----------------------------------------------------
 
-    /** UI thread: rebuild the pack list and status badges. Never touches the engine. */
     private void refreshModels() {
+        File previousSelection = selectedPack();
+        String previousName = previousSelection == null ? null : previousSelection.getName();
+
         List<File> packs = ModelStore.packs(this);
         packFiles.clear();
         packFiles.addAll(packs);
 
         List<String> labels = new ArrayList<>();
-        for (File f : packs) {
+        int restoreIndex = 0;
+        for (int i = 0; i < packs.size(); i++) {
+            File f = packs.get(i);
             labels.add(f.getName() + "  (" + String.format(Locale.US, "%.1f MB", f.length() / 1048576.0) + ")");
+            if (previousName != null && previousName.equals(f.getName())) {
+                restoreIndex = i;
+            }
         }
         packView.setAdapter(makeSpinnerAdapter(labels));
+        if (!packs.isEmpty()) {
+            packView.setSelection(restoreIndex);
+        }
 
         boolean engineReady = TinyAsr.isAvailable();
         boolean vadReady = ModelStore.hasVad(this);
@@ -245,7 +321,7 @@ public class MainActivity extends Activity {
             updateButtons();
             return;
         }
-        showLanguagesFor(packs.get(Math.max(0, Math.min(packs.size() - 1, packView.getSelectedItemPosition()))));
+        showLanguagesFor(packs.get(restoreIndex));
         if (!vadReady) {
             statusView.setText(R.string.status_no_vad);
         } else if (!engineReady) {
@@ -270,9 +346,35 @@ public class MainActivity extends Activity {
             packBadge.setBackgroundResource(R.drawable.bg_pill_neutral);
             packBadge.setTextColor(getColor(R.color.on_surface_muted));
         } else {
-            packBadge.setText(getString(R.string.badge_packs_count, packCount));
+            packBadge.setText(getResources().getQuantityString(
+                    R.plurals.badge_packs_count, packCount, packCount));
             packBadge.setBackgroundResource(R.drawable.bg_pill_brand);
             packBadge.setTextColor(getColor(R.color.brand_bright));
+        }
+
+        int dotColor;
+        if (recorder.isRecording()) {
+            dotColor = getColor(R.color.accent_record);
+        } else if (live || (engineReady && vadReady && packCount > 0)) {
+            dotColor = getColor(R.color.accent_live);
+        } else {
+            dotColor = getColor(R.color.accent_warn);
+        }
+        statusDot.setBackgroundTintList(ColorStateList.valueOf(dotColor));
+    }
+
+    private void updateWordCount() {
+        if (hasNoResult()) {
+            wordCountView.setVisibility(View.GONE);
+            return;
+        }
+        String text = outView.getText().toString().trim();
+        int count = text.isEmpty() ? 0 : text.split("\\s+").length;
+        if (count == 0) {
+            wordCountView.setVisibility(View.GONE);
+        } else {
+            wordCountView.setText(getResources().getQuantityString(R.plurals.word_count, count, count));
+            wordCountView.setVisibility(View.VISIBLE);
         }
     }
 
@@ -282,11 +384,6 @@ public class MainActivity extends Activity {
         return adapter;
     }
 
-    /**
-     * Language list without loading the pack: cached from a previous run,
-     * parsed directly from a TZF3–TZF6 header in pure Java, or guessed from
-     * the file name (en-ru-uk.tzf -> en,ru,uk).
-     */
     private void showLanguagesFor(File pack) {
         if (pack == null) {
             return;
@@ -364,12 +461,16 @@ public class MainActivity extends Activity {
     }
 
     private void importModels() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        startActivityForResult(intent, REQ_IMPORT);
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_IMPORT);
+        } catch (Throwable t) {
+            fail(messageOf(t));
+        }
     }
 
     private void importUris(List<Uri> uris) {
@@ -396,8 +497,7 @@ public class MainActivity extends Activity {
             final int imported = ok;
             final String name = lastImported;
             final String err = error;
-            ui.post(() -> {
-                // Rebuild pack list and badges FIRST so our summary message is NOT overwritten.
+            postUi(() -> {
                 refreshModels();
                 String summary;
                 if (imported > 0 && err == null) {
@@ -417,10 +517,15 @@ public class MainActivity extends Activity {
     // --- audio in ------------------------------------------------------------
 
     private void pickAudio() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("audio/*");
-        startActivityForResult(intent, REQ_PICK);
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("audio/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_PICK);
+        } catch (Throwable t) {
+            fail(messageOf(t));
+        }
     }
 
     private void toggleRecording() {
@@ -447,6 +552,7 @@ public class MainActivity extends Activity {
             outView.setText("");
             partialView.setText("");
             metaView.setText("");
+            updateWordCount();
             statusView.setText(R.string.recording);
             updateButtons();
         } catch (Throwable t) {
@@ -481,7 +587,7 @@ public class MainActivity extends Activity {
 
     private void toggleLive() {
         if (live) {
-            stopLive();
+            stopLive(true);
             return;
         }
         if (!hasMic(this)) {
@@ -503,6 +609,7 @@ public class MainActivity extends Activity {
         }
         outView.setText("");
         partialView.setText("");
+        updateWordCount();
         liveCommitted.setLength(0);
         live = true;
         setBusy(true, getString(R.string.live_starting));
@@ -516,10 +623,9 @@ public class MainActivity extends Activity {
                     AUTO_CODE.equals(wanted) ? null : wanted, 0);
             if (liveSession == 0) {
                 live = false;
-                liveSession = 0;
                 throw new IllegalStateException(getString(R.string.err_session));
             }
-            ui.post(() -> {
+            postUi(() -> {
                 if (!live) {
                     return;
                 }
@@ -531,7 +637,7 @@ public class MainActivity extends Activity {
                 } catch (Throwable t) {
                     Log.e(TAG, "mic failed", t);
                     fail(messageOf(t));
-                    stopLive();
+                    stopLive(true);
                 }
                 updateButtons();
             });
@@ -542,7 +648,7 @@ public class MainActivity extends Activity {
             if (error != null) {
                 live = false;
                 liveSession = 0;
-                ui.post(() -> {
+                postUi(() -> {
                     fail(error);
                     updateButtons();
                 });
@@ -551,7 +657,6 @@ public class MainActivity extends Activity {
         updateButtons();
     }
 
-    /** Called on the mic thread; the engine calls are queued and may drop. */
     private void onLiveChunk(byte[] pcm, int length, float level) {
         final long session = liveSession;
         if (!live || session == 0) {
@@ -577,32 +682,38 @@ public class MainActivity extends Activity {
         }, null);
     }
 
-    private void stopLive() {
+    private void stopLive(boolean updateUi) {
         final long session = liveSession;
         live = false;
         mic.stop();
         if (session != 0) {
             Engine.get().submit(null, h -> {
-                String json = TinyAsr.nativeSessionFinish(session);
-                if (json != null && json.length() > 2) {
-                    handleEvents(json);
+                try {
+                    String json = TinyAsr.nativeSessionFinish(session);
+                    if (json != null && json.length() > 2) {
+                        handleEvents(json);
+                    }
+                } finally {
+                    TinyAsr.nativeSessionFree(session);
                 }
-                TinyAsr.nativeSessionFree(session);
             }, error -> {
                 liveSession = 0;
-                ui.post(() -> {
-                    partialView.setText("");
-                    onResult(liveCommitted.toString().trim(), getString(R.string.meta_live));
-                });
+                if (updateUi) {
+                    postUi(() -> {
+                        partialView.setText("");
+                        onResult(liveCommitted.toString().trim(), getString(R.string.meta_live));
+                    });
+                }
             });
-        } else {
+        } else if (updateUi) {
             partialView.setText("");
             onResult(liveCommitted.toString().trim(), getString(R.string.meta_live));
         }
-        updateButtons();
+        if (updateUi) {
+            updateButtons();
+        }
     }
 
-    /** Applies one JSON event array. Called on the engine thread. */
     private void handleEvents(String json) {
         try {
             final String[] partial = {null};
@@ -629,9 +740,10 @@ public class MainActivity extends Activity {
             final String committed = liveCommitted.toString();
             final String tail = partial[0];
             if (changed[0] || tail != null) {
-                ui.post(() -> {
+                postUi(() -> {
                     outView.setText(committed.isEmpty() ? getString(R.string.empty_state) : committed);
                     partialView.setText(tail == null ? "" : tail);
+                    updateWordCount();
                 });
             }
         } catch (Exception e) {
@@ -642,6 +754,7 @@ public class MainActivity extends Activity {
     private void updateLiveText() {
         outView.setText(liveCommitted.length() == 0
                 ? getString(R.string.empty_state) : liveCommitted.toString());
+        updateWordCount();
         if (liveCommitted.length() == 0) {
             statusView.setText(R.string.live_silent);
         }
@@ -697,17 +810,17 @@ public class MainActivity extends Activity {
         Engine.get().submit(pack.getAbsolutePath(), h -> {
             final String langs = recognizeLangs(wanted, h.langs());
             persistLang(pack, wanted, h.langs());
-            ui.post(() -> setBusy(true, getString(R.string.transcribing)));
+            postUi(() -> setBusy(true, getString(R.string.transcribing)));
             markInflight("transcribe " + audio.getName());
             try {
                 Transcriber.Result r = Transcriber.transcribe(h.models(), audio, langs);
                 String shown = AUTO_CODE.equals(wanted) && r.detectedLang != null ? r.detectedLang : wanted;
-                ui.post(() -> onResult(r.text, getString(R.string.meta_file,
+                postUi(() -> onResult(r.text, getString(R.string.meta_file,
                         shown, r.decodeMs, r.runMs)));
             } finally {
                 clearInflight();
             }
-        }, error -> ui.post(() -> {
+        }, error -> postUi(() -> {
             if (error != null) {
                 ModelStore.log(this, "transcribe failed: " + error);
                 fail(error);
@@ -730,6 +843,7 @@ public class MainActivity extends Activity {
         partialView.setText("");
         metaView.setText(meta);
         statusView.setText(empty ? R.string.status_nothing : R.string.status_done);
+        updateWordCount();
         prefs.setLastResult(outView.getText().toString(), meta);
         prefs.clearCrashState();
         setBusy(false, null);
@@ -745,7 +859,12 @@ public class MainActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_VIEW.equals(action)) {
             return;
         }
-        Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        Uri uri = null;
+        try {
+            uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        } catch (Throwable t) {
+            Log.w(TAG, "ignoring invalid EXTRA_STREAM", t);
+        }
         if (uri == null) {
             uri = intent.getData();
         }
@@ -763,10 +882,10 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 File audio = copyToCache(target, "shared.dat");
-                ui.post(() -> transcribe(audio));
+                postUi(() -> transcribe(audio));
             } catch (Throwable t) {
                 Log.e(TAG, "shared audio failed", t);
-                ui.post(() -> fail(messageOf(t)));
+                postUi(() -> fail(messageOf(t)));
             }
         });
     }
@@ -786,10 +905,10 @@ public class MainActivity extends Activity {
             io.execute(() -> {
                 try {
                     File local = copyToCache(uri, "input.dat");
-                    ui.post(() -> transcribe(local));
+                    postUi(() -> transcribe(local));
                 } catch (Throwable t) {
                     Log.e(TAG, "audio import failed", t);
-                    ui.post(() -> fail(messageOf(t)));
+                    postUi(() -> fail(messageOf(t)));
                 }
             });
             return;
@@ -797,16 +916,21 @@ public class MainActivity extends Activity {
 
         if (requestCode == REQ_IMPORT) {
             final List<Uri> uris = new ArrayList<>();
-            ClipData clip = data.getClipData();
-            if (clip != null) {
-                for (int i = 0; i < clip.getItemCount(); i++) {
-                    Uri u = clip.getItemAt(i).getUri();
-                    if (u != null) {
-                        uris.add(u);
+            try {
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) {
+                            uris.add(u);
+                        }
                     }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
                 }
-            } else if (data.getData() != null) {
-                uris.add(data.getData());
+            } catch (Throwable t) {
+                fail(messageOf(t));
+                return;
             }
             importUris(uris);
             return;
@@ -821,10 +945,10 @@ public class MainActivity extends Activity {
                         throw new IOException("cannot write " + uri);
                     }
                     os.write(text.getBytes(StandardCharsets.UTF_8));
-                    ui.post(() -> toast(R.string.saved));
+                    postUi(() -> toast(R.string.saved));
                 } catch (Throwable t) {
                     Log.e(TAG, "save failed", t);
-                    ui.post(() -> fail(messageOf(t)));
+                    postUi(() -> fail(messageOf(t)));
                 }
             });
         }
@@ -835,11 +959,15 @@ public class MainActivity extends Activity {
             toast(R.string.nothing_to_save);
             return;
         }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, "transcript.txt");
-        startActivityForResult(intent, REQ_SAVE);
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TITLE, "transcript.txt");
+            startActivityForResult(intent, REQ_SAVE);
+        } catch (Throwable t) {
+            fail(messageOf(t));
+        }
     }
 
     private void shareText() {
@@ -852,7 +980,7 @@ public class MainActivity extends Activity {
             try {
                 File f = ShareFiles.newTranscript(this, text);
                 final Uri uri = ShareFiles.shareUri(this, f);
-                ui.post(() -> {
+                postUi(() -> {
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.setType("text/plain");
                     send.putExtra(Intent.EXTRA_TEXT, text);
@@ -864,26 +992,34 @@ public class MainActivity extends Activity {
                 });
             } catch (Throwable t) {
                 Log.e(TAG, "share failed", t);
-                ui.post(() -> fail(messageOf(t)));
+                postUi(() -> fail(messageOf(t)));
             }
         });
     }
 
     private void copyResult() {
-        CharSequence text = outView.getText();
         if (hasNoResult()) {
             return;
         }
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("transcript", text));
-        toast(R.string.copied);
+        if (copyToClipboard("transcript", outView.getText())) {
+            toast(R.string.copied);
+        }
     }
 
     private void copyLog() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         String log = ModelStore.readLog(this);
-        cm.setPrimaryClip(ClipData.newPlainText("tinyasr log", log.isEmpty() ? "(empty)" : log));
-        toast(R.string.log_copied);
+        if (copyToClipboard("tinyasr log", log.isEmpty() ? "(empty)" : log)) {
+            toast(R.string.log_copied);
+        }
+    }
+
+    private boolean copyToClipboard(String label, CharSequence text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            return false;
+        }
+        cm.setPrimaryClip(ClipData.newPlainText(label, text));
+        return true;
     }
 
     private void openSttSettings() {
@@ -903,13 +1039,27 @@ public class MainActivity extends Activity {
 
     // --- helpers -------------------------------------------------------------
 
+    private void postUi(Runnable r) {
+        ui.post(() -> {
+            if (!isDestroyed() && !isFinishing()) {
+                r.run();
+            }
+        });
+    }
+
     private void requireViews() {
         List<String> missing = new ArrayList<>();
         check(missing, rootScroll, "rootScroll");
         check(missing, contentColumn, "contentColumn");
+        check(missing, statusDot, "statusDot");
+        check(missing, crashCard, "crashCard");
+        check(missing, crashSummary, "crashSummary");
+        check(missing, copyCrashBtn, "copyCrashBtn");
+        check(missing, dismissCrashBtn, "dismissCrashBtn");
         check(missing, engineBadge, "engineBadge");
         check(missing, vadBadge, "vadBadge");
         check(missing, packBadge, "packBadge");
+        check(missing, wordCountView, "wordCount");
         check(missing, packView, "pack");
         check(missing, langView, "lang");
         check(missing, pickView, "pick");
@@ -990,8 +1140,10 @@ public class MainActivity extends Activity {
     }
 
     private void updateButtons() {
-        boolean canStart = TinyAsr.isAvailable() && !prefs.safeMode() && !packFiles.isEmpty()
-                && ModelStore.hasVad(this) && !recorder.isRecording() && !live;
+        boolean engineReady = TinyAsr.isAvailable();
+        boolean vadReady = ModelStore.hasVad(this);
+        boolean canStart = engineReady && !prefs.safeMode() && !packFiles.isEmpty()
+                && vadReady && !recorder.isRecording() && !live;
         boolean isRecording = recorder.isRecording();
 
         pickView.setEnabled(canStart && progress.getVisibility() != View.VISIBLE);
@@ -1007,11 +1159,13 @@ public class MainActivity extends Activity {
                 ? R.drawable.bg_btn_live_active : R.drawable.bg_btn_secondary);
 
         enableView.setVisibility(prefs.safeMode() ? View.VISIBLE : View.GONE);
+        updateStatusBadges(engineReady, vadReady, packFiles.size());
     }
 
     private void fail(String message) {
-        setBusy(false, getString(R.string.error_prefix, message == null ? "" : message));
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        String safe = message == null ? "" : message;
+        setBusy(false, getString(R.string.error_prefix, safe));
+        Toast.makeText(this, safe, Toast.LENGTH_LONG).show();
     }
 
     private void toast(int res) {
@@ -1033,7 +1187,7 @@ public class MainActivity extends Activity {
             recorder.stop();
         }
         if (live) {
-            stopLive();
+            stopLive(false);
         }
         Engine.get().unload(null);
         io.shutdownNow();
