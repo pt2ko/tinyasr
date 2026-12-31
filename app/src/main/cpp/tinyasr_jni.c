@@ -1,12 +1,14 @@
 /*
- * JNI bridge between dev.tinyasr.app.TinyAsr and the tinyasr C API
- * (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later).
+ * JNI bridge between dev.tinyasr.app.TinyAsr and the upstream tinyasr C API
+ * (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later, v10+ Zapformer +
+ * Zipformer2, TZF1-TZF7+, Silero VAD v5/v6).
  *
- * Unlike Telegram's monolithic libtmessages.so this library has no JNI_OnLoad
- * and no dependency on any Telegram Java class, so it loads in any app.
+ * Uses tinyasr_load_file() to stream tensors from disk (low RAM usage on
+ * mobile), chunked tinyasr_file_push() / tinyasr_file_next() / tinyasr_file_finish()
+ * for recordings, and thread-local error reporting for exact diagnostics.
  *
  * All calls for one models object must come from the same thread while a
- * session or file of it is running; the Java side serialises them.
+ * session or file of it is running; the Kotlin side serialises them.
  */
 #define _GNU_SOURCE
 #include <android/log.h>
@@ -16,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "tinyasr.h"
 
@@ -35,35 +38,17 @@ static int pin_to_big_cores(void) {
     }
     cpu_set_t set;
     CPU_ZERO(&set);
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
         if (max > 0 && cap[i] * 10 >= max * 9) {
             CPU_SET(i, &set);
             big++;
         }
+    }
     if (big > 0) sched_setaffinity(0, sizeof set, &set);
     return big;
 #else
     return 0;
 #endif
-}
-
-/* Reads a whole file; NULL on failure. *len gets the number of bytes read. */
-static uint8_t *read_file(const char *path, size_t *len) {
-    *len = 0;
-    if (path == NULL) return NULL;
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long n = ftell(f);
-    if (n <= 0) { fclose(f); return NULL; }
-    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
-    uint8_t *b = (uint8_t *)malloc((size_t)n);
-    if (b == NULL) { fclose(f); return NULL; }
-    size_t got = fread(b, 1, (size_t)n, f);
-    fclose(f);
-    if (got != (size_t)n) { free(b); return NULL; }
-    *len = got;
-    return b;
 }
 
 static char *dup_utf(JNIEnv *env, jstring s) {
@@ -75,6 +60,15 @@ static char *dup_utf(JNIEnv *env, jstring s) {
     return d;
 }
 
+static int file_exists_nonempty(const char *path) {
+    if (path == NULL || path[0] == '\0') return 0;
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    int ok = fseek(f, 0, SEEK_END) == 0 && ftell(f) > 0;
+    fclose(f);
+    return ok;
+}
+
 static _Thread_local char g_last_error[256] = {0};
 
 static void set_last_error(const char *msg) {
@@ -83,6 +77,41 @@ static void set_last_error(const char *msg) {
         return;
     }
     snprintf(g_last_error, sizeof g_last_error, "%s", msg);
+}
+
+/*
+ * Upstream tinyasr v10 requires exactly ONE language code per session/file.
+ * Picks the exact requested code if present in the model, otherwise the first
+ * matching token from a comma-separated list, otherwise the model's first language.
+ */
+static const char *resolve_single_lang(const tinyasr_models *m, const char *requested,
+                                       char *buf, size_t buf_len) {
+    if (m == NULL) return NULL;
+    uint32_t count = tinyasr_lang_count(m);
+    if (count == 0) return NULL;
+
+    if (requested != NULL && requested[0] != '\0' && strcasecmp(requested, "auto") != 0) {
+        const char *p = requested;
+        while (*p != '\0') {
+            while (*p == ' ' || *p == ',') p++;
+            if (*p == '\0') break;
+            const char *end = p;
+            while (*end != '\0' && *end != ',' && *end != ' ') end++;
+            size_t len = (size_t)(end - p);
+            if (len > 0 && len < buf_len && !(len == 4 && strncasecmp(p, "auto", 4) == 0)) {
+                memcpy(buf, p, len);
+                buf[len] = '\0';
+                for (uint32_t i = 0; i < count; i++) {
+                    const char *code = tinyasr_lang(m, i);
+                    if (code != NULL && strcasecmp(code, buf) == 0) {
+                        return code;
+                    }
+                }
+            }
+            p = end;
+        }
+    }
+    return tinyasr_lang(m, 0);
 }
 
 JNIEXPORT jint JNICALL
@@ -98,7 +127,7 @@ Java_dev_tinyasr_app_TinyAsr_nativeLastError(JNIEnv *env, jclass clazz) {
     return (*env)->NewStringUTF(env, g_last_error);
 }
 
-/* Loads a .tzf pack and silero_vad.onnx; 0 on failure. */
+/* Streams a .tzf pack and silero_vad.onnx directly from disk; 0 on failure. */
 JNIEXPORT jlong JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
                                              jstring modelPath, jstring vadPath,
@@ -107,28 +136,26 @@ Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
     set_last_error(NULL);
     char *mp = dup_utf(env, modelPath);
     char *vp = dup_utf(env, vadPath);
-    size_t mn = 0, vn = 0;
-    uint8_t *mb = read_file(mp, &mn);
-    uint8_t *vb = read_file(vp, &vn);
-    free(mp);
-    free(vp);
     tinyasr_models *m = NULL;
-    if (mb != NULL && vb != NULL) {
-        char err[256] = {0};
-        m = tinyasr_load(mb, mn, vb, vn, err, sizeof err);
-        if (m == NULL) {
-            set_last_error(err[0] != '\0' ? err : "tinyasr_load failed");
-            __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_load: %s", g_last_error);
-        }
-    } else if (mb == NULL) {
+
+    if (!file_exists_nonempty(mp)) {
         set_last_error("cannot read model pack (.tzf) file");
         __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "%s", g_last_error);
-    } else {
+    } else if (!file_exists_nonempty(vp)) {
         set_last_error("cannot read silero_vad.onnx file");
         __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "%s", g_last_error);
+    } else {
+        char err[256] = {0};
+        m = tinyasr_load_file(mp, vp, err, sizeof err);
+        if (m == NULL) {
+            set_last_error(err[0] != '\0' ? err : "tinyasr_load_file failed");
+            __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_load_file: %s", g_last_error);
+        }
     }
-    free(mb);
-    free(vb);
+
+    free(mp);
+    free(vp);
+
     if (m != NULL) {
         int big = pin_to_big_cores();
         int t = threads;
@@ -180,14 +207,31 @@ Java_dev_tinyasr_app_TinyAsr_nativeSetThreads(JNIEnv *env, jclass clazz, jlong m
 
 JNIEXPORT jlong JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeSessionNew(JNIEnv *env, jclass clazz, jlong m,
-                                              jstring langs, jstring startLang, jint beam) {
+                                              jstring lang, jint beam) {
     (void)clazz;
-    char *l = dup_utf(env, langs);
-    char *s = dup_utf(env, startLang);
-    tinyasr_session *session = tinyasr_session_new((const tinyasr_models *)(intptr_t)m,
-                                                   l, s, NULL, (uint32_t)beam);
-    free(l);
-    free(s);
+    set_last_error(NULL);
+    const tinyasr_models *models = (const tinyasr_models *)(intptr_t)m;
+    if (models == NULL) {
+        set_last_error("model is not loaded");
+        return 0;
+    }
+    char *req = dup_utf(env, lang);
+    char scratch[64];
+    const char *chosen = resolve_single_lang(models, req, scratch, sizeof scratch);
+    free(req);
+    if (chosen == NULL) {
+        set_last_error("model exposes no languages");
+        return 0;
+    }
+    char err[256] = {0};
+    tinyasr_session *session = tinyasr_session_new(models, chosen, NULL,
+                                                   (uint32_t)(beam < 0 ? 0 : beam),
+                                                   0, err, sizeof err);
+    if (session == NULL) {
+        set_last_error(err[0] != '\0' ? err : "tinyasr_session_new failed");
+        __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_session_new(%s): %s",
+                            chosen, g_last_error);
+    }
     return (jlong)(intptr_t)session;
 }
 
@@ -196,6 +240,8 @@ Java_dev_tinyasr_app_TinyAsr_nativeSessionPush(JNIEnv *env, jclass clazz, jlong 
                                                jfloatArray pcm, jint n) {
     (void)clazz;
     if (s == 0 || pcm == NULL || n <= 0) return NULL;
+    jsize len = (*env)->GetArrayLength(env, pcm);
+    if (n > len) n = len;
     jfloat *p = (*env)->GetFloatArrayElements(env, pcm, NULL);
     if (p == NULL) return NULL;
     const char *r = tinyasr_session_push((tinyasr_session *)(intptr_t)s, p, (size_t)n);
@@ -226,20 +272,56 @@ Java_dev_tinyasr_app_TinyAsr_nativeSessionFree(JNIEnv *env, jclass clazz, jlong 
     tinyasr_session_free((tinyasr_session *)(intptr_t)s);
 }
 
-/* ---- whole file --------------------------------------------------------- */
+/* ---- whole file (chunked streaming window) ------------------------------ */
 
 JNIEXPORT jlong JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeFileNew(JNIEnv *env, jclass clazz, jlong m,
-                                           jfloatArray pcm, jint n, jstring langs, jint beam) {
+                                           jstring lang, jint beam) {
     (void)clazz;
-    if (m == 0 || pcm == NULL || n <= 0) return 0;
-    jfloat *p = (*env)->GetFloatArrayElements(env, pcm, NULL);
-    if (p == NULL) return 0;
-    char *l = dup_utf(env, langs);
-    tinyasr_file *f = tinyasr_file_new((const tinyasr_models *)(intptr_t)m, p, (size_t)n, l, (uint32_t)beam);
-    free(l);
-    (*env)->ReleaseFloatArrayElements(env, pcm, p, JNI_ABORT);
+    set_last_error(NULL);
+    const tinyasr_models *models = (const tinyasr_models *)(intptr_t)m;
+    if (models == NULL) {
+        set_last_error("model is not loaded");
+        return 0;
+    }
+    char *req = dup_utf(env, lang);
+    char scratch[64];
+    const char *chosen = resolve_single_lang(models, req, scratch, sizeof scratch);
+    free(req);
+    if (chosen == NULL) {
+        set_last_error("model exposes no languages");
+        return 0;
+    }
+    char err[256] = {0};
+    tinyasr_file *f = tinyasr_file_new(models, chosen, (uint32_t)(beam < 0 ? 0 : beam),
+                                       err, sizeof err);
+    if (f == NULL) {
+        set_last_error(err[0] != '\0' ? err : "tinyasr_file_new failed");
+        __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_file_new(%s): %s",
+                            chosen, g_last_error);
+    }
     return (jlong)(intptr_t)f;
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyasr_app_TinyAsr_nativeFilePush(JNIEnv *env, jclass clazz, jlong f,
+                                            jfloatArray pcm, jint offset, jint count) {
+    (void)clazz;
+    if (f == 0 || pcm == NULL || offset < 0 || count <= 0) return;
+    jsize len = (*env)->GetArrayLength(env, pcm);
+    if (offset >= len) return;
+    if (count > len - offset) count = len - offset;
+    jfloat *p = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (p == NULL) return;
+    tinyasr_file_push((tinyasr_file *)(intptr_t)f, p + offset, (size_t)count);
+    (*env)->ReleaseFloatArrayElements(env, pcm, p, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_tinyasr_app_TinyAsr_nativeFileFinish(JNIEnv *env, jclass clazz, jlong f) {
+    (void)env; (void)clazz;
+    if (f == 0) return;
+    tinyasr_file_finish((tinyasr_file *)(intptr_t)f);
 }
 
 JNIEXPORT jstring JNICALL

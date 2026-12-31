@@ -1,11 +1,8 @@
 package dev.tinyasr.app
 
 /**
- * JNI bindings for the tinyasr C API.
- *
- * The native library is built from `third_party/tinyasr`
- * (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later) into
- * `libtinyasr_jni.so`.
+ * JNI bindings for the upstream tinyasr C API
+ * (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later, v10+).
  *
  * `@JvmStatic external fun` inside `object TinyAsr` emits exact
  * `Java_dev_tinyasr_app_TinyAsr_native*` static symbols matching
@@ -50,7 +47,7 @@ object TinyAsr {
         }
     }
 
-    /** Exact reason recorded by the last failed [nativeLoadPaths] call on this thread. */
+    /** Exact reason recorded by the last failed native call on this thread. */
     fun lastErrorOrNull(): String? {
         if (!isAvailable) return unavailableReason
         return try {
@@ -60,21 +57,21 @@ object TinyAsr {
         }
     }
 
-    /** Convenience loader for a pack + Silero VAD path. Returns 0 when unavailable or on error. */
+    /** Convenience loader streaming a pack + Silero VAD directly from disk. */
     fun load(modelPath: String, vadPath: String): Long {
         if (!isAvailable) return 0L
         return nativeLoadPaths(modelPath, vadPath, 0)
     }
 
-    /** The library's API/model-format version (7 supports TZF1–TZF7 and Silero VAD v5/v6). */
+    /** The library's API/model-format version (v10+ supports Zapformer, Zipformer2, TZF1–TZF7+). */
     @JvmStatic
     external fun nativeVersion(): Int
 
-    /** Thread-local error detail from the most recent [nativeLoadPaths] failure. */
+    /** Thread-local error detail from the most recent failed load/session/file call. */
     @JvmStatic
     external fun nativeLastError(): String?
 
-    /** Loads [modelPath] (.tzf) and [vadPath] (silero_vad.onnx); returns 0 on failure. */
+    /** Streams [modelPath] (.tzf) and [vadPath] (silero_vad.onnx) from disk; returns 0 on failure. */
     @JvmStatic
     external fun nativeLoadPaths(modelPath: String, vadPath: String, threads: Int): Long
 
@@ -99,13 +96,9 @@ object TinyAsr {
 
     // --- streaming ---
 
+    /** Creates a streaming session for a single language code. */
     @JvmStatic
-    external fun nativeSessionNew(
-        models: Long,
-        langs: String?,
-        startLang: String?,
-        beam: Int
-    ): Long
+    external fun nativeSessionNew(models: Long, lang: String?, beam: Int): Long
 
     /** Events as a UTF-8 JSON array. */
     @JvmStatic
@@ -120,18 +113,19 @@ object TinyAsr {
     @JvmStatic
     external fun nativeSessionFree(session: Long)
 
-    // --- whole file ---
+    // --- whole file (chunked sliding window) ---
+
+    /** Creates a chunked file transcription handle for a single language code. */
+    @JvmStatic
+    external fun nativeFileNew(models: Long, lang: String?, beam: Int): Long
 
     @JvmStatic
-    external fun nativeFileNew(
-        models: Long,
-        pcm: FloatArray,
-        n: Int,
-        langs: String?,
-        beam: Int
-    ): Long
+    external fun nativeFilePush(file: Long, pcm: FloatArray, offset: Int, count: Int)
 
-    /** Next piece of final words as a JSON array, or null at the end. */
+    @JvmStatic
+    external fun nativeFileFinish(file: Long)
+
+    /** Next piece of final words as a JSON array, or null when more audio/end is reached. */
     @JvmStatic
     external fun nativeFileNext(file: Long): String?
 

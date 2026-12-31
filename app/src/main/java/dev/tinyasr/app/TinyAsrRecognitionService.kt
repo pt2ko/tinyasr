@@ -76,7 +76,7 @@ class TinyAsrRecognitionService : RecognitionService() {
                 callback.readyForSpeech(Bundle())
                 callback.beginningOfSpeech()
 
-                sessionHandle = TinyAsr.nativeSessionNew(models, chosen, chosen, 0)
+                sessionHandle = TinyAsr.nativeSessionNew(models, chosen, 0)
                 if (sessionHandle == 0L) {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
@@ -218,7 +218,7 @@ class TinyAsrRecognitionService : RecognitionService() {
                     }
                 }
             }
-            return if (count == 1) TinyAsr.nativeLang(models, 0) else null
+            return TinyAsr.nativeLang(models, 0)
         }
     }
 }

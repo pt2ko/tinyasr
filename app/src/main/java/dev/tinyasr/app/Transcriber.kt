@@ -44,13 +44,26 @@ object Transcriber {
 
         TinyAsr.nativePinFast()
 
-        val fh = TinyAsr.nativeFileNew(models, pcm, pcm.size, lang, 0)
+        val fh = TinyAsr.nativeFileNew(models, lang, 0)
         if (fh == 0L) {
-            throw IllegalStateException("The engine rejected language '$lang'")
+            val reason = TinyAsr.lastErrorOrNull() ?: "The engine rejected language '$lang'"
+            throw IllegalStateException(reason)
         }
 
         val sb = StringBuilder()
         return try {
+            val step = RATE * 10 // 10-second chunks keep native memory bounded
+            var offset = 0
+            while (offset < pcm.size) {
+                val count = minOf(step, pcm.size - offset)
+                TinyAsr.nativeFilePush(fh, pcm, offset, count)
+                offset += count
+                while (true) {
+                    val chunk = TinyAsr.nativeFileNext(fh) ?: break
+                    appendChunk(sb, chunk)
+                }
+            }
+            TinyAsr.nativeFileFinish(fh)
             while (true) {
                 val chunk = TinyAsr.nativeFileNext(fh) ?: break
                 appendChunk(sb, chunk)

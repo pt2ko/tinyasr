@@ -251,45 +251,44 @@ object ModelStore {
         }
     }
 
-    /** Deletes a single installed `.tzf` pack safely. */
-    fun deletePack(context: Context, pack: File): Boolean {
+    /** All installed model files sorted with `.tzf` packs first, then VAD/LID/PAR. */
+    fun installedFiles(context: Context): List<File> {
+        val files = dir(context).listFiles() ?: return emptyList()
+        val packsList = files
+            .filter { it.isFile && it.length() > 0L && it.name.lowercase(Locale.ROOT).endsWith(".tzf") }
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        val extras = listOf(VAD, LID, PAR)
+            .map { File(dir(context), it) }
+            .filter { it.isFile && it.length() > 0L }
+        return packsList + extras
+    }
+
+    /** Deletes a single installed model file (`.tzf`, VAD, LID, or PAR) safely. */
+    fun deleteFile(context: Context, file: File): Boolean {
         val dirCanon = try {
             dir(context).canonicalPath
         } catch (_: IOException) {
             return false
         }
         val fileCanon = try {
-            pack.canonicalPath
+            file.canonicalPath
         } catch (_: IOException) {
             return false
         }
         if (!fileCanon.startsWith(dirCanon + File.separator)) return false
-        val removed = pack.delete()
+        if (!isKnown(file.name)) return false
+        val removed = file.delete()
         if (removed) {
-            log(context, "deleted ${pack.name}")
+            log(context, "deleted ${file.name}")
         }
         return removed
     }
 
-    /** Total size in bytes of all installed model files inside `filesDir/tinyasr`. */
-    fun totalBytes(context: Context): Long {
-        val files = dir(context).listFiles() ?: return 0L
-        return files.filter { it.isFile }.sumOf { it.length() }
-    }
+    /** Deletes a single installed `.tzf` pack safely. */
+    fun deletePack(context: Context, pack: File): Boolean = deleteFile(context, pack)
 
-    /** Deletes installed `.tzf` packs, VAD, `tinylid.bin`, and `tinypar.tpar` (keeps logs). */
-    fun clear(context: Context) {
-        val files = dir(context).listFiles() ?: return
-        for (f in files) {
-            val n = f.name.lowercase(Locale.ROOT)
-            if (n.endsWith(".tzf") || n.endsWith(".part") || n.endsWith(".dec") ||
-                n == VAD || n == LID || n == PAR
-            ) {
-                deleteQuietly(f)
-            }
-        }
-        log(context, "models cleared")
-    }
+    /** Total size in bytes of all installed model files inside `filesDir/tinyasr`. */
+    fun totalBytes(context: Context): Long = installedFiles(context).sumOf { it.length() }
 
     fun log(context: Context, line: String) {
         val file = File(context.filesDir, "tinyasr.log")

@@ -7,20 +7,18 @@ No `INTERNET` permission. No accounts. Audio and transcripts never leave the dev
 ## Features
 
 - **Kotlin codebase on Gradle 9.3.1 + AGP 9.1.1** — clean built-in Kotlin build targeting Android 15 (API 35), ARM64, and 16 KB page sizes.
-- **HuggingFace `TelegramMessenger/TinyASR` model import** — imports `*.tzf` / `*.tzf.gz` (`TZF1`–`TZF7` natively including Bengali `bn.tzf.gz`, plus forward-compatible `TZF8`/`TZF9` header inspection), `silero_vad.onnx` / `.gz` (v5 & v6, required), `tinylid.bin` / `.gz` (`TLID`), and `tinypar.tpar` / `.gz` (`TPAR`) via the picker or Share / Open with from Files or Telegram. Handles duplicate suffixes (`(1)`), multi-layer gzip, opaque Android 15 URIs, and pure-Kotlin language header parsing.
-- **Native engine v7 & diagnostics** — the vendored Rust engine (`third_party/tinyasr`, v7) decodes `TZF1`–`TZF7` packs with per-model `vad_on`/`vad_off` thresholds and Silero VAD v5/v6 weight layouts. Exact native load errors propagate via JNI (`nativeLastError()`), and the app displays the live engine version badge.
-- **Pack management & human-readable languages** — inspect total storage and delete individual packs via **Manage packs**, open the HuggingFace models page directly in your browser (**Get models**, keeping zero `INTERNET` permission inside the app), and pick languages with friendly names (e.g., `bn · Bengali`).
-- **File transcription** — decodes `m4a`, `mp3`, `ogg`, `wav`, `flac`, and other platform formats on device.
-- **Record & transcribe** — records 16 kHz mono WAV with an elapsed timer and runs full-context recognition.
-- **Live captions** — real-time streaming transcription with elapsed timer, live audio level meter, committed text, and partial tail.
-- **System speech engine** — registers an `android.speech.RecognitionService` for offline dictation across the phone.
-- **Smooth in-place updates** — every GitHub Actions build uses the shared signing keystore and an auto-incrementing `versionCode`, so updates install cleanly without uninstalling and keep imported models intact.
+- **Upstream `dkaraush/tinyasr` v10+ engine** — `scripts/build-engine.sh` compiles the latest upstream Rust engine with full **Zapformer** (`arch=1`) and **Zipformer2** support, covering `TZF1`–`TZF7+` packs including Bengali (`gu-bn-pa-si-or-as.tzf.gz`), English, Arabic, and Silero VAD v5/v6. Uses `tinyasr_load_file()` disk streaming and chunked `tinyasr_file_push()`/`next()`/`finish()` for low RAM usage, with exact JNI error reporting via `nativeLastError()`.
+- **One-by-one model management** — tap **Manage** to inspect total storage and delete any single language pack (`*.tzf`) or companion file (`silero_vad.onnx`, `tinylid.bin`, `tinypar.tpar`) individually with confirmation. There is no bulk "Remove all" button.
+- **Clutter-free AMOLED pitch-black interface** — 4 streamlined OLED cards (Studio, Transcript, Models, More) with human-readable language labels, elapsed recording/live timer, live audio level meter, and an About dialog.
+- **Zero-network privacy** — no `INTERNET` permission inside the app; **Browse HuggingFace models** opens `TelegramMessenger/TinyASR` in your browser.
+- **File, Record & Live transcription** — decodes `m4a`, `mp3`, `ogg`, `wav`, `flac` on device, records 16 kHz mono WAV, streams real-time live captions, and registers a system `RecognitionService`.
+- **Smooth in-place updates** — shared signing keystore and auto-incrementing `versionCode`, preserving all imported models across updates.
 
 ## Repository layout
 
-- `app/` — Android 15 Kotlin app (AMOLED pitch-black One UI 7 UI, JNI bridge, model store, recognition service)
-- `third_party/tinyasr/` — vendored upstream Rust speech engine source (`GPL-3.0-or-later`, see `NOTICE`)
-- `scripts/build-engine.sh` — builds `libtinyasr.a` for `arm64-v8a`
+- `app/` — Android 15 Kotlin app (AMOLED pitch-black UI, v10+ JNI bridge, model store, recognition service)
+- `scripts/build-engine.sh` — clones and builds upstream `dkaraush/tinyasr` (`main`) for `arm64-v8a` and stages `libtinyasr.a` + `tinyasr.h`
+- `third_party/tinyasr/LICENSE` — retained GPL-3.0-or-later license text (see `NOTICE`)
 - `scripts/check-layout.sh` — verifies every layout view declares explicit size attributes
 - `.github/workflows/build.yml` — Node 24 native GitHub Actions workflow (`checkout@v7`, `setup-java@v6` JDK 21, `setup-gradle@v6` Gradle 9.3.1, `upload-artifact@v7`)
 

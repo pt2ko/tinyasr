@@ -14,15 +14,19 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
-import android.text.method.LinkMovementMethod
+import android.text.Html
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
@@ -64,13 +68,13 @@ class MainActivity : Activity() {
     private lateinit var liveView: Button
     private lateinit var importView: Button
     private lateinit var managePacksBtn: Button
-    private lateinit var getModelsBtn: Button
+    private lateinit var getModelsBtn: TextView
     private lateinit var saveView: Button
     private lateinit var shareView: Button
     private lateinit var copyView: Button
     private lateinit var sttView: Button
-    private lateinit var removeView: Button
     private lateinit var logView: Button
+    private lateinit var aboutBtn: Button
     private lateinit var enableView: Button
     private lateinit var progress: ProgressBar
     private lateinit var levelMeter: ProgressBar
@@ -78,7 +82,6 @@ class MainActivity : Activity() {
     private lateinit var outView: TextView
     private lateinit var partialView: TextView
     private lateinit var metaView: TextView
-    private lateinit var hintView: TextView
 
     @Volatile
     private var live = false
@@ -99,7 +102,7 @@ class MainActivity : Activity() {
                 timerBadge.visibility = View.GONE
                 return
             }
-            val elapsedSec = ((android.os.SystemClock.elapsedRealtime() - sessionStartMs) / 1000L).coerceAtLeast(0L)
+            val elapsedSec = ((SystemClock.elapsedRealtime() - sessionStartMs) / 1000L).coerceAtLeast(0L)
             timerBadge.text = String.format(Locale.US, "%02d:%02d", elapsedSec / 60L, elapsedSec % 60L)
             ui.postDelayed(this, 1000L)
         }
@@ -128,7 +131,6 @@ class MainActivity : Activity() {
         }
 
         wireActions()
-        hintView.movementMethod = LinkMovementMethod.getInstance()
 
         when {
             prefs.safeMode() -> {
@@ -140,9 +142,8 @@ class MainActivity : Activity() {
             }
         }
 
-        // Subtle One UI entrance fade.
         contentColumn.alpha = 0f
-        contentColumn.animate().alpha(1f).setDuration(220L).start()
+        contentColumn.animate().alpha(1f).setDuration(200L).start()
 
         updateButtons()
         io.execute {
@@ -183,8 +184,8 @@ class MainActivity : Activity() {
         shareView = findViewById(R.id.shareBtn)
         copyView = findViewById(R.id.copy)
         sttView = findViewById(R.id.sttBtn)
-        removeView = findViewById(R.id.removeBtn)
         logView = findViewById(R.id.logBtn)
+        aboutBtn = findViewById(R.id.aboutBtn)
         enableView = findViewById(R.id.enableBtn)
         progress = findViewById(R.id.prog)
         levelMeter = findViewById(R.id.levelMeter)
@@ -192,7 +193,6 @@ class MainActivity : Activity() {
         outView = findViewById(R.id.out)
         partialView = findViewById(R.id.partial)
         metaView = findViewById(R.id.meta)
-        hintView = findViewById(R.id.hint)
     }
 
     private fun wireActions() {
@@ -200,13 +200,13 @@ class MainActivity : Activity() {
         recView.setOnClickListener { toggleRecording() }
         liveView.setOnClickListener { toggleLive() }
         importView.setOnClickListener { importModels() }
-        managePacksBtn.setOnClickListener { showManagePacksDialog() }
+        managePacksBtn.setOnClickListener { showManageModelsDialog() }
         getModelsBtn.setOnClickListener { openModelsPage() }
         saveView.setOnClickListener { saveText() }
         shareView.setOnClickListener { shareText() }
         copyView.setOnClickListener { copyResult() }
         logView.setOnClickListener { copyLog() }
-        removeView.setOnClickListener { confirmRemoveModels() }
+        aboutBtn.setOnClickListener { showAboutDialog() }
         enableView.setOnClickListener { enableModels() }
         sttView.setOnClickListener { openSttSettings() }
         copyCrashBtn.setOnClickListener { copyCrashTrace() }
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
         val labels = packs.map { f ->
             val ver = ModelStore.tzfVersion(f)
             val tag = if (ver > 0) "TZF$ver · " else ""
-            String.format(Locale.US, "%s  (%s%.1f MB)", f.name, tag, f.length() / 1048576.0)
+            String.format(Locale.US, "%s  (%s%s)", f.name, tag, formatSize(f.length()))
         }
         val restoreIndex = packs.indexOfFirst { it.name == previousName }.coerceAtLeast(0)
 
@@ -353,7 +353,7 @@ class MainActivity : Activity() {
             !engineReady -> getString(R.string.status_engine_missing)
             packVer > 0 && engVer > 0 && packVer > engVer ->
                 getString(R.string.status_tzf_mismatch, pack.name, packVer, engVer)
-            else -> ModelStore.describe(this)
+            else -> getString(R.string.status_ready, pack.name)
         }
     }
 
@@ -387,13 +387,8 @@ class MainActivity : Activity() {
             packBadge.setTextColor(getColor(R.color.brand_bright))
         }
 
-        lidBadge.setText(if (lidReady) R.string.badge_lid_ok else R.string.badge_lid_missing)
-        lidBadge.setBackgroundResource(if (lidReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_neutral)
-        lidBadge.setTextColor(getColor(if (lidReady) R.color.accent_live else R.color.on_surface_subtle))
-
-        parBadge.setText(if (parReady) R.string.badge_par_ok else R.string.badge_par_missing)
-        parBadge.setBackgroundResource(if (parReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_neutral)
-        parBadge.setTextColor(getColor(if (parReady) R.color.accent_live else R.color.on_surface_subtle))
+        lidBadge.visibility = if (lidReady) View.VISIBLE else View.GONE
+        parBadge.visibility = if (parReady) View.VISIBLE else View.GONE
 
         val dotColor = when {
             recorder.isRecording -> getColor(R.color.accent_record)
@@ -429,7 +424,9 @@ class MainActivity : Activity() {
         if (cached.isNotEmpty()) {
             cached.split(',').forEach { raw ->
                 val c = raw.trim()
-                if (c.isNotEmpty() && c !in codes) codes.add(c)
+                if (c.isNotEmpty() && !c.equals("auto", ignoreCase = true) && c !in codes) {
+                    codes.add(c)
+                }
             }
         }
         if (codes.isEmpty()) {
@@ -451,10 +448,8 @@ class MainActivity : Activity() {
         }
 
         langCodes.clear()
-        langCodes.add(AUTO_CODE)
         langCodes.addAll(codes)
-        val labels = langCodes.map(::formatLangLabel)
-        langView.adapter = makeSpinnerAdapter(labels)
+        langView.adapter = makeSpinnerAdapter(langCodes.map(::formatLangLabel))
 
         val saved = prefs.choiceFor(pack)
         if (saved != null) {
@@ -464,13 +459,10 @@ class MainActivity : Activity() {
                 return
             }
         }
-        if (langCodes.size > 1) {
-            langView.setSelection(1)
-        }
+        langView.setSelection(0)
     }
 
     private fun formatLangLabel(code: String): String {
-        if (code == AUTO_CODE) return AUTO
         val parts = code.split('_', '-').filter { it.isNotEmpty() }
         val base = parts.firstOrNull() ?: return code
         val display = try {
@@ -494,49 +486,98 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showManagePacksDialog() {
-        val packs = ModelStore.packs(this)
-        val title = getString(R.string.manage_packs_title, formatSize(ModelStore.totalBytes(this)))
-        if (packs.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(R.string.manage_packs_empty)
-                .setPositiveButton(R.string.close, null)
-                .show()
-            return
+    /**
+     * Opens the per-file model manager dialog. Strictly one-by-one deletion:
+     * each installed pack and companion file has its own delete button and
+     * confirmation prompt with zero bulk-delete action.
+     */
+    private fun showManageModelsDialog() {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_manage_models, null)
+        val subtitle = view.findViewById<TextView>(R.id.manageSubtitle)
+        val emptyView = view.findViewById<TextView>(R.id.manageEmpty)
+        val listContainer = view.findViewById<LinearLayout>(R.id.manageList)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.manage_packs_title, formatSize(ModelStore.totalBytes(this))))
+            .setView(view)
+            .setNegativeButton(R.string.close, null)
+            .create()
+
+        fun populateList() {
+            val files = ModelStore.installedFiles(this)
+            dialog.setTitle(getString(R.string.manage_packs_title, formatSize(ModelStore.totalBytes(this))))
+            listContainer.removeAllViews()
+            if (files.isEmpty()) {
+                subtitle.visibility = View.GONE
+                emptyView.visibility = View.VISIBLE
+                return
+            }
+            subtitle.visibility = View.VISIBLE
+            emptyView.visibility = View.GONE
+            val inflater = LayoutInflater.from(this)
+            for (file in files) {
+                val row = inflater.inflate(R.layout.item_installed_model, listContainer, false)
+                row.findViewById<TextView>(R.id.modelName).text = file.name
+                row.findViewById<TextView>(R.id.modelMeta).text = describeModelFile(file)
+                row.findViewById<ImageButton>(R.id.modelDeleteBtn).setOnClickListener {
+                    confirmDeleteSingleFile(file) {
+                        populateList()
+                        refreshModels()
+                    }
+                }
+                listContainer.addView(row)
+            }
         }
 
-        val items = packs.map { pack ->
-            val ver = ModelStore.tzfVersion(pack)
-            val verTag = if (ver > 0) "TZF$ver · " else ""
-            val langs = ModelStore.readLanguages(pack).ifEmpty {
-                prefs.langsFor(pack).split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            }
-            val langTag = if (langs.isNotEmpty()) " · ${langs.joinToString(", ")}" else ""
-            "${pack.name} ($verTag${formatSize(pack.length())}$langTag)"
-        }.toTypedArray()
+        populateList()
+        dialog.show()
+    }
 
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(items) { _, which ->
-                val chosen = packs.getOrNull(which) ?: return@setItems
-                AlertDialog.Builder(this)
-                    .setTitle(getString(R.string.delete_pack_confirm, chosen.name))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(R.string.remove) { _, _ ->
-                        Engine.get().unload()
-                        if (ModelStore.deletePack(this, chosen)) {
-                            refreshModels()
-                            Toast.makeText(
-                                this,
-                                getString(R.string.pack_deleted, chosen.name),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                    .show()
+    private fun describeModelFile(file: File): String {
+        val size = formatSize(file.length())
+        val lower = file.name.lowercase(Locale.ROOT)
+        return when {
+            lower == ModelStore.VAD -> "${getString(R.string.model_role_vad)} · $size"
+            lower == ModelStore.LID -> "${getString(R.string.model_role_lid)} · $size"
+            lower == ModelStore.PAR -> "${getString(R.string.model_role_par)} · $size"
+            else -> {
+                val ver = ModelStore.tzfVersion(file)
+                val verTag = if (ver > 0) "TZF$ver · " else ""
+                val langs = ModelStore.readLanguages(file).ifEmpty {
+                    prefs.langsFor(file).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                }
+                val langTag = if (langs.isNotEmpty()) " · ${langs.joinToString(", ")}" else ""
+                "$verTag$size$langTag"
             }
-            .setNegativeButton(R.string.close, null)
+        }
+    }
+
+    private fun confirmDeleteSingleFile(file: File, onDeleted: () -> Unit) {
+        val size = formatSize(file.length())
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.delete_pack_confirm, file.name))
+            .setMessage(getString(R.string.delete_pack_message, file.name, size))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.remove) { _, _ ->
+                Engine.get().unload()
+                if (ModelStore.deleteFile(this, file)) {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.pack_deleted, file.name),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onDeleted()
+                }
+            }
+            .show()
+    }
+
+    private fun showAboutDialog() {
+        val body = Html.fromHtml(getString(R.string.about_text), Html.FROM_HTML_MODE_COMPACT)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.how_it_works)
+            .setMessage(body)
+            .setPositiveButton(R.string.close, null)
             .show()
     }
 
@@ -553,22 +594,6 @@ class MainActivity : Activity() {
         bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
         bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
         else -> "$bytes B"
-    }
-
-    private fun confirmRemoveModels() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.remove_models)
-            .setMessage(R.string.remove_models_message)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.remove) { _, _ ->
-                Engine.get().unload()
-                ModelStore.clear(this)
-                prefs.clearCrashState()
-                enableView.visibility = View.GONE
-                refreshModels()
-                toast(R.string.models_removed)
-            }
-            .show()
     }
 
     private fun enableModels() {
@@ -737,22 +762,19 @@ class MainActivity : Activity() {
         Engine.get().submit(
             packPath = pack.absolutePath,
             job = { handle ->
-                val langs = recognizeLangs(wanted, handle.langs)
-                persistLang(pack, wanted, handle.langs)
+                val chosenLang = resolveLang(wanted, handle.langs)
+                persistLang(pack, chosenLang, handle.langs)
                 TinyAsr.nativePinFast()
-                val startLang = if (AUTO_CODE == wanted) null else wanted
-                val session = TinyAsr.nativeSessionNew(handle.models, langs, startLang, 0)
+                val session = TinyAsr.nativeSessionNew(handle.models, chosenLang, 0)
                 liveSession = session
                 if (session == 0L) {
                     live = false
-                    throw IllegalStateException(getString(R.string.err_session))
+                    val reason = TinyAsr.lastErrorOrNull() ?: getString(R.string.err_session)
+                    throw IllegalStateException(reason)
                 }
                 postUi {
                     if (!live) return@postUi
-                    statusView.text = getString(
-                        R.string.live_running,
-                        if (AUTO_CODE == wanted) getString(R.string.live_detecting) else wanted
-                    )
+                    statusView.text = getString(R.string.live_running, chosenLang)
                     updateLiveText()
                     try {
                         mic.start(::onLiveChunk)
@@ -770,6 +792,7 @@ class MainActivity : Activity() {
                     live = false
                     liveSession = 0L
                     postUi {
+                        stopTimer()
                         levelMeter.visibility = View.GONE
                         fail(error)
                     }
@@ -909,17 +932,12 @@ class MainActivity : Activity() {
         if (pos in langCodes.indices) {
             return langCodes[pos]
         }
-        return AUTO_CODE
+        return langCodes.firstOrNull() ?: "en"
     }
 
-    private fun recognizeLangs(wanted: String, available: Array<String>): String {
-        if (wanted != AUTO_CODE) return wanted
-        val filtered = available.filter { it.isNotEmpty() }
-        return when {
-            filtered.size == 1 -> filtered.first()
-            filtered.isNotEmpty() -> filtered.joinToString(",")
-            else -> AUTO_CODE
-        }
+    private fun resolveLang(wanted: String, available: Array<String>): String {
+        val match = available.firstOrNull { it.equals(wanted, ignoreCase = true) }
+        return match ?: available.firstOrNull() ?: wanted
     }
 
     private fun transcribe(audio: File) {
@@ -941,17 +959,13 @@ class MainActivity : Activity() {
         Engine.get().submit(
             packPath = pack.absolutePath,
             job = { handle ->
-                val langs = recognizeLangs(wanted, handle.langs)
-                persistLang(pack, wanted, handle.langs)
+                val chosenLang = resolveLang(wanted, handle.langs)
+                persistLang(pack, chosenLang, handle.langs)
                 postUi { setBusy(true, getString(R.string.transcribing)) }
                 prefs.markInflight("transcribe ${audio.name}")
                 try {
-                    val result = Transcriber.transcribe(handle.models, audio, langs)
-                    val shown = if (wanted == AUTO_CODE && !result.detectedLang.isNullOrEmpty()) {
-                        result.detectedLang
-                    } else {
-                        langs
-                    }
+                    val result = Transcriber.transcribe(handle.models, audio, chosenLang)
+                    val shown = result.detectedLang?.takeIf { it.isNotEmpty() } ?: chosenLang
                     postUi {
                         onResult(
                             result.text,
@@ -1200,7 +1214,7 @@ class MainActivity : Activity() {
 
     private fun startTimer() {
         ui.removeCallbacks(timerTick)
-        sessionStartMs = android.os.SystemClock.elapsedRealtime()
+        sessionStartMs = SystemClock.elapsedRealtime()
         timerBadge.text = "00:00"
         timerBadge.visibility = View.VISIBLE
         ui.postDelayed(timerTick, 1000L)
@@ -1219,9 +1233,9 @@ class MainActivity : Activity() {
         saveView.isEnabled = hasText
         shareView.isEnabled = hasText
         copyView.isEnabled = hasText
-        removeView.isEnabled = !isBusy
         logView.isEnabled = !isBusy
         sttView.isEnabled = !isBusy
+        aboutBtn.isEnabled = !isBusy
         if (status != null) {
             statusView.text = status
         }
@@ -1283,8 +1297,6 @@ class MainActivity : Activity() {
         private const val REQ_MIC_LIVE = 1005
         private const val REQ_IMPORT = 1003
         private const val REQ_SAVE = 1004
-        private const val AUTO = "auto (detect)"
-        private const val AUTO_CODE = "auto"
         private const val HF_MODELS_URL = "https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models"
     }
 }
