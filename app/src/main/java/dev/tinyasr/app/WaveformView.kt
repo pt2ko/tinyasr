@@ -33,6 +33,9 @@ class WaveformView @JvmOverloads constructor(
 
     private val tick = object : Runnable {
         override fun run() {
+            if (!isShown) {
+                return
+            }
             var moving = false
             for (i in 0 until barCount) {
                 val cur = levels[i]
@@ -54,7 +57,7 @@ class WaveformView @JvmOverloads constructor(
 
     fun setAccentColor(color: Int) {
         barColor = color
-        invalidate()
+        if (isShown) invalidate()
     }
 
     fun setActive(isActive: Boolean) {
@@ -62,15 +65,19 @@ class WaveformView @JvmOverloads constructor(
         active = isActive
         if (!isActive) {
             targetLevels.fill(0f)
+            levels.fill(0f)
         }
         removeCallbacks(tick)
-        postOnAnimation(tick)
+        if (isActive && isShown) {
+            postOnAnimation(tick)
+        } else {
+            invalidate()
+        }
     }
 
     /** Pushes a real normalized microphone RMS level in [0, 1]. */
     fun pushLevel(rawLevel: Float) {
         val clamped = rawLevel.coerceIn(0f, 1f)
-        // Shift history outward from center so voice energy blooms symmetrically.
         val mid = barCount / 2
         for (i in 0 until mid - 1) {
             targetLevels[i] = targetLevels[i + 1] * 0.94f
@@ -81,6 +88,16 @@ class WaveformView @JvmOverloads constructor(
         val shaped = clamped.coerceAtLeast(if (active) 0.08f else 0f)
         targetLevels[mid - 1] = shaped * 0.92f
         targetLevels[mid] = shaped
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE) {
+            removeCallbacks(tick)
+        } else if (active) {
+            removeCallbacks(tick)
+            postOnAnimation(tick)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -101,7 +118,7 @@ class WaveformView @JvmOverloads constructor(
             val left = paddingLeft + i * slot + (slot - barWidth) / 2f
             rect.set(left, cy - barH / 2f, left + barWidth, cy + barH / 2f)
             paint.color = if (energy > 0.04f) barColor else idleColor
-            paint.alpha = if (energy > 0.04f) (130 + (energy * 125).toInt()).coerceIn(0, 255) else 140
+            paint.alpha = if (energy > 0.04f) (135 + (energy * 120).toInt()).coerceIn(0, 255) else 120
             canvas.drawRoundRect(rect, radius, radius, paint)
         }
     }

@@ -39,8 +39,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
 
@@ -77,6 +78,8 @@ class MainActivity : Activity() {
     private lateinit var threads4Btn: TextView
     private lateinit var threads6Btn: TextView
     private lateinit var threadsHint: TextView
+    private lateinit var enhanceToggleBtn: TextView
+    private lateinit var enhanceHint: TextView
     private lateinit var pickView: Button
     private lateinit var recView: Button
     private lateinit var liveView: Button
@@ -109,12 +112,18 @@ class MainActivity : Activity() {
     private var transcribingFile = false
 
     private val liveCommitted = StringBuilder()
-    private val liveQueued = AtomicInteger()
+    private val liveQueue = ConcurrentLinkedQueue<FloatArray>()
+    private val liveDraining = AtomicBoolean(false)
+    private var liveDcBlocker = AudioDsp.DcBlocker(16000)
+    private var liveEnhance = true
 
     private lateinit var prefs: Prefs
     private var lastCrashTrace: String? = null
     private var sessionStartMs = 0L
     private var dotPulse: ObjectAnimator? = null
+    private var lastDotColor = 0
+    private var lastDotPulsing = false
+    private var lastWordCount = -1
     private var activePackName: String? = null
 
     private val timerTick = object : Runnable {
@@ -156,6 +165,7 @@ class MainActivity : Activity() {
         wireActions()
         updateBeamSegments(prefs.beamMode())
         updateThreadSegments(prefs.threadCount())
+        updateEnhanceToggle(prefs.audioEnhance())
 
         when {
             prefs.safeMode() -> {
@@ -210,6 +220,8 @@ class MainActivity : Activity() {
         threads4Btn = findViewById(R.id.threads4Btn)
         threads6Btn = findViewById(R.id.threads6Btn)
         threadsHint = findViewById(R.id.threadsHint)
+        enhanceToggleBtn = findViewById(R.id.enhanceToggleBtn)
+        enhanceHint = findViewById(R.id.enhanceHint)
         pickView = findViewById(R.id.pick)
         recView = findViewById(R.id.rec)
         liveView = findViewById(R.id.live)
@@ -275,6 +287,13 @@ class MainActivity : Activity() {
         threads4Btn.setOnClickListener { selectThreads(it, 4) }
         threads6Btn.setOnClickListener { selectThreads(it, 6) }
 
+        enhanceToggleBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            val next = !prefs.audioEnhance()
+            prefs.setAudioEnhance(next)
+            updateEnhanceToggle(next)
+        }
+
         packView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -331,6 +350,13 @@ class MainActivity : Activity() {
     private fun styleSegment(view: TextView, selected: Boolean) {
         view.setBackgroundResource(if (selected) R.drawable.bg_segment_active else R.drawable.bg_segment_idle)
         view.setTextColor(getColor(if (selected) R.color.on_brand else R.color.on_surface_muted))
+    }
+
+    private fun updateEnhanceToggle(enabled: Boolean) {
+        enhanceToggleBtn.setBackgroundResource(if (enabled) R.drawable.bg_enhance_on else R.drawable.bg_enhance_off)
+        enhanceToggleBtn.setText(if (enabled) R.string.enhance_on else R.string.enhance_off)
+        enhanceToggleBtn.setTextColor(getColor(if (enabled) R.color.accent_live else R.color.on_surface_muted))
+        enhanceHint.setText(if (enabled) R.string.enhance_hint_on else R.string.enhance_hint_off)
     }
 
     private fun beamLabel(beam: Int): String = when (beam) {
@@ -508,19 +534,22 @@ class MainActivity : Activity() {
             live || (engineReady && vadReady && packCount > 0) -> getColor(R.color.accent_live)
             else -> getColor(R.color.accent_warn)
         }
-        statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+        if (dotColor != lastDotColor) {
+            lastDotColor = dotColor
+            statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+        }
         updateDotPulse(recorder.isRecording || live || transcribingFile)
     }
 
     private fun updateDotPulse(active: Boolean) {
+        if (active == lastDotPulsing) return
+        lastDotPulsing = active
         if (active) {
-            if (dotPulse == null) {
-                dotPulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.30f).apply {
-                    duration = 700L
-                    repeatMode = ValueAnimator.REVERSE
-                    repeatCount = ValueAnimator.INFINITE
-                    start()
-                }
+            dotPulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.30f).apply {
+                duration = 700L
+                repeatMode = ValueAnimator.REVERSE
+                repeatCount = ValueAnimator.INFINITE
+                start()
             }
         } else {
             dotPulse?.cancel()
@@ -530,13 +559,11 @@ class MainActivity : Activity() {
     }
 
     private fun updateWordCount() {
-        if (hasNoResult()) {
-            wordCountView.visibility = View.GONE
-            clearBtn.visibility = View.GONE
-            return
-        }
-        val text = outView.text.toString().trim()
-        val count = if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
+        val raw = outView.text
+        val empty = raw.isEmpty() || (raw.length < 60 && raw.toString().trim() == getString(R.string.empty_state))
+        val count = if (empty) 0 else Transcript.countWords(raw)
+        if (count == lastWordCount) return
+        lastWordCount = count
         if (count == 0) {
             wordCountView.visibility = View.GONE
             clearBtn.visibility = View.GONE
@@ -918,6 +945,10 @@ class MainActivity : Activity() {
         metaView.text = ""
         updateWordCount()
         liveCommitted.setLength(0)
+        liveQueue.clear()
+        liveDraining.set(false)
+        liveDcBlocker = AudioDsp.DcBlocker(16000)
+        liveEnhance = prefs.audioEnhance()
         live = true
         setKeepScreenOn(true)
         waveform.setAccentColor(getColor(R.color.accent_live))
@@ -983,24 +1014,54 @@ class MainActivity : Activity() {
 
         waveform.pushLevel(level)
 
-        if (liveQueued.get() > 6) return
-        liveQueued.incrementAndGet()
         val samples = Engine.pcm16ToFloat(pcm, length)
+        if (liveEnhance) {
+            liveDcBlocker.processInPlace(samples, samples.size)
+        }
+        // Zero-drop coalescing queue (bounded safely to ~4 s max emergency cap).
+        if (liveQueue.size < 40) {
+            liveQueue.add(samples)
+        }
+        scheduleLiveDrain(session)
+    }
 
+    private fun scheduleLiveDrain(session: Long) {
+        if (!liveDraining.compareAndSet(false, true)) return
         Engine.get().submit(
             packPath = null,
             job = {
-                if (!live || liveSession != session) {
-                    liveQueued.decrementAndGet()
-                    return@submit
-                }
                 try {
-                    val json = TinyAsr.nativeSessionPush(session, samples, samples.size)
-                    if (json != null && json.length > 2) {
-                        handleEvents(json)
+                    val batch = ArrayList<FloatArray>(5)
+                    while (live && liveSession == session) {
+                        batch.clear()
+                        var totalLen = 0
+                        while (batch.size < 5) {
+                            val next = liveQueue.poll() ?: break
+                            batch.add(next)
+                            totalLen += next.size
+                        }
+                        if (totalLen == 0) break
+                        val merged = if (batch.size == 1) {
+                            batch[0]
+                        } else {
+                            FloatArray(totalLen).also { dst ->
+                                var off = 0
+                                for (arr in batch) {
+                                    System.arraycopy(arr, 0, dst, off, arr.size)
+                                    off += arr.size
+                                }
+                            }
+                        }
+                        val json = TinyAsr.nativeSessionPush(session, merged, merged.size)
+                        if (json != null && json.length > 2) {
+                            handleEvents(json)
+                        }
                     }
                 } finally {
-                    liveQueued.decrementAndGet()
+                    liveDraining.set(false)
+                    if (live && liveSession == session && liveQueue.isNotEmpty()) {
+                        scheduleLiveDrain(session)
+                    }
                 }
             }
         )
@@ -1023,11 +1084,23 @@ class MainActivity : Activity() {
                 packPath = null,
                 job = {
                     try {
+                        // Drain any final spoken chunks captured just before Stop.
+                        while (true) {
+                            val rem = liveQueue.poll() ?: break
+                            val j = TinyAsr.nativeSessionPush(session, rem, rem.size)
+                            if (j != null && j.length > 2) handleEvents(j)
+                        }
+                        // Pad brief trailing silence so transducer emits the last word cleanly.
+                        val pad = FloatArray(AudioDsp.LIVE_TAIL_SILENCE_SAMPLES)
+                        val pj = TinyAsr.nativeSessionPush(session, pad, pad.size)
+                        if (pj != null && pj.length > 2) handleEvents(pj)
+
                         val json = TinyAsr.nativeSessionFinish(session)
                         if (json != null && json.length > 2) {
                             handleEvents(json)
                         }
                     } finally {
+                        liveQueue.clear()
                         TinyAsr.nativeSessionFree(session)
                     }
                 },
@@ -1045,6 +1118,7 @@ class MainActivity : Activity() {
                 }
             )
         } else if (updateUi) {
+            liveQueue.clear()
             partialView.text = ""
             onResult(
                 liveCommitted.toString().trim(),
@@ -1064,8 +1138,7 @@ class MainActivity : Activity() {
                 json,
                 object : Transcript.Sink {
                     override fun commit(text: String) {
-                        if (liveCommitted.isNotEmpty()) liveCommitted.append(' ')
-                        liveCommitted.append(text)
+                        Transcript.appendToken(liveCommitted, text)
                         changed = true
                     }
 
@@ -1136,6 +1209,7 @@ class MainActivity : Activity() {
         val wanted = selectedLang()
         val beam = prefs.beamMode()
         val threads = prefs.threadCount()
+        val enhance = prefs.audioEnhance()
         val engine = Engine.get()
         engine.cancelFileFlag.set(false)
         engine.setThreads(threads)
@@ -1160,6 +1234,7 @@ class MainActivity : Activity() {
                         audio = audio,
                         lang = chosenLang,
                         beam = beam,
+                        enhanceAudio = enhance,
                         isCancelled = { engine.cancelFileFlag.get() },
                         onProgress = { pct, partialText ->
                             postUi {

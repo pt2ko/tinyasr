@@ -5,8 +5,8 @@ import java.io.File
 
 /**
  * Typed access to persisted app preferences, including the last transcript,
- * per-pack language choices, engine performance/accuracy settings, and crash
- * recovery markers.
+ * per-pack language choices, engine performance/accuracy settings, audio
+ * enhancement, and crash recovery markers.
  */
 class Prefs(context: Context) {
 
@@ -48,6 +48,13 @@ class Prefs(context: Context) {
     fun setThreadCount(threads: Int) {
         val safe = if (threads == 0 || threads == 2 || threads == 4 || threads == 6) threads else 0
         prefs.edit().putInt(KEY_THREADS, safe).apply()
+    }
+
+    /** Studio Audio Enhance (DC blocker + anti-aliased resampling + soft speech gain boost). */
+    fun audioEnhance(): Boolean = prefs.getBoolean(KEY_AUDIO_ENHANCE, true)
+
+    fun setAudioEnhance(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUDIO_ENHANCE, enabled).apply()
     }
 
     // --- crash marker ---
@@ -130,6 +137,7 @@ class Prefs(context: Context) {
         private const val KEY_LAST_META = "last_meta"
         private const val KEY_BEAM_MODE = "beam_mode"
         private const val KEY_THREADS = "threads"
+        private const val KEY_AUDIO_ENHANCE = "audio_enhance"
         private const val KEY_INFLIGHT = "inflight"
         private const val KEY_LAST_CRASH = "last_crash"
         private const val KEY_CRASHES = "crashes"

@@ -47,6 +47,7 @@ class Engine private constructor() {
 
     /** Updates the inference thread count immediately on any resident model. */
     fun setThreads(threads: Int) {
+        if (configuredThreads == threads) return
         configuredThreads = threads
         thread.post {
             val current = models
@@ -170,10 +171,10 @@ class Engine private constructor() {
         }
 
         override fun run() {
-            // Favorable background priority keeps inference fast without starving
-            // the main UI thread or One UI 7 120 Hz animations.
+            // Slightly below UI/RenderThread priority keeps One UI 7 animations
+            // locked at 120 Hz while maximizing sustained ASR throughput.
             try {
-                Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+                Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT + 2)
             } catch (_: Throwable) {
                 // ignore
             }

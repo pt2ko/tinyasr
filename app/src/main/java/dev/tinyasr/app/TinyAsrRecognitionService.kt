@@ -95,10 +95,13 @@ class TinyAsrRecognitionService : RecognitionService() {
 
                 lastActivity = SystemClock.elapsedRealtime()
                 val sink = Sink()
+                val enhance = prefs.audioEnhance()
+                val dcBlocker = AudioDsp.DcBlocker(16000)
                 mic.start { pcm, length, _ ->
                     if (stop) return@start
                     try {
                         val samples = Engine.pcm16ToFloat(pcm, length)
+                        if (enhance) dcBlocker.processInPlace(samples, samples.size)
                         val json = TinyAsr.nativeSessionPush(sessionHandle, samples, samples.size)
                         if (sink.apply(json)) {
                             lastActivity = SystemClock.elapsedRealtime()
@@ -134,6 +137,8 @@ class TinyAsrRecognitionService : RecognitionService() {
                 mic.stop()
                 if (discard) return
 
+                val tailPad = FloatArray(AudioDsp.LIVE_TAIL_SILENCE_SAMPLES)
+                sink.apply(TinyAsr.nativeSessionPush(sessionHandle, tailPad, tailPad.size))
                 sink.apply(TinyAsr.nativeSessionFinish(sessionHandle))
                 val result = Bundle().apply {
                     val text = sink.committed.toString()

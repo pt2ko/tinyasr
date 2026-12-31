@@ -15,15 +15,14 @@ import java.nio.ByteOrder
 import java.util.concurrent.CancellationException
 
 /**
- * Streaming whole-file transcription engine:
+ * Studio-grade streaming whole-file transcription engine:
  *
- * Decodes WAV (8/16/24/32-bit PCM & 32-bit float) and any platform-supported
- * container (`m4a`, `mp3`, `ogg`, `flac`, `opus`, etc.) incrementally in small
- * fixed-size chunks straight into `TinyAsr.nativeFilePush()`.
- *
- * Peak Java heap stays under ~2 MB even for 30-minute stereo recordings,
- * preventing OutOfMemoryError crashes, GC freezes, and device hangs while
- * overlapping decode + neural inference for faster time-to-first-text.
+ * - Constant-memory decoding (~2 MB peak heap even for 30-minute recordings).
+ * - Blackman-windowed sinc anti-aliasing downsampler (44.1 / 48 kHz -> 16 kHz)
+ *   so fricatives and consonants stay crisp with zero aliasing distortion.
+ * - Single-pole DC blocker + optional soft speech gain enhancer for quiet memos.
+ * - 320 ms trailing silence pad so final words/syllables are never cut off.
+ * - Smart punctuation attachment (including Bengali danda `।`).
  *
  * Must be called on the engine thread with a resident model pack.
  */
@@ -33,8 +32,9 @@ object Transcriber {
     private const val RATE = 16000
     private const val MAX_SECONDS = 30 * 60
     private const val MAX_SAMPLES = MAX_SECONDS.toLong() * RATE
-    private const val MAX_IDLE_LOOPS = 500
-    private const val PUSH_BLOCK = RATE * 4 // 4 s blocks keep native buffers tiny & UI progress crisp
+    private const val MAX_IDLE_LOOPS = 600
+    private const val PUSH_BLOCK = RATE * 4 // 4 s chunks keep memory tiny & throughput high
+    private const val CODEC_TIMEOUT_US = 2_000L
 
     data class Result(
         val text: String,
@@ -55,14 +55,13 @@ object Transcriber {
         audio: File,
         lang: String,
         beam: Int = Prefs.DEFAULT_BEAM,
+        enhanceAudio: Boolean = true,
         isCancelled: () -> Boolean = { false },
         onProgress: ((pct: Int, partialText: String) -> Unit)? = null
     ): Result {
         if (!audio.isFile || audio.length() == 0L) {
             throw IllegalStateException("Audio file is empty or unreadable")
         }
-
-        TinyAsr.nativePinFast()
 
         val fh = TinyAsr.nativeFileNew(models, lang, beam)
         if (fh == 0L) {
@@ -80,6 +79,8 @@ object Transcriber {
         var estimatedDurationMs = 0L
         var sawAnySample = false
 
+        val dcBlocker = AudioDsp.DcBlocker(RATE)
+        val normalizer = if (enhanceAudio) AudioDsp.SoftGainNormalizer() else null
         val pushBuf = FloatArray(PUSH_BLOCK)
         var pushFill = 0
 
@@ -106,7 +107,8 @@ object Transcriber {
             val pct = if (frac >= 0f) (frac * 100f).toInt().coerceIn(0, 100) else -1
             val now = SystemClock.elapsedRealtime()
             val textChanged = sb.length != lastEmittedLen
-            if (force || pct != lastPct || (textChanged && now - lastEmitMs > 180L)) {
+            // Cap UI streaming updates to ~4 fps so 120 Hz scrolling stays rock-solid.
+            if (force || (pct != lastPct && now - lastEmitMs > 120L) || (textChanged && now - lastEmitMs > 250L)) {
                 lastPct = pct
                 lastEmitMs = now
                 lastEmittedLen = sb.length
@@ -117,6 +119,10 @@ object Transcriber {
         fun flushPushBuffer() {
             if (pushFill <= 0) return
             if (isCancelled()) throw CancellationException("Transcription cancelled")
+            if (enhanceAudio) {
+                dcBlocker.processInPlace(pushBuf, pushFill)
+                normalizer?.processInPlace(pushBuf, pushFill)
+            }
             val tPush0 = System.nanoTime()
             TinyAsr.nativeFilePush(fh, pushBuf, 0, pushFill)
             drainChunks()
@@ -158,7 +164,6 @@ object Transcriber {
                 false
             }
             if (!usedWav) {
-                // Reset counters if a quirky RIFF container fell back to MediaCodec.
                 if (sawAnySample) {
                     throw IllegalStateException("Malformed WAV container in ${audio.name}")
                 }
@@ -178,19 +183,21 @@ object Transcriber {
             flushPushBuffer()
             if (isCancelled()) throw CancellationException("Transcription cancelled")
 
+            // Append gentle trailing silence so transducer lookahead never clips the last word.
             val tFinish0 = System.nanoTime()
+            val tailSilence = FloatArray(AudioDsp.FILE_TAIL_SILENCE_SAMPLES)
+            TinyAsr.nativeFilePush(fh, tailSilence, 0, tailSilence.size)
             TinyAsr.nativeFileFinish(fh)
             drainChunks()
             pushNanos += System.nanoTime() - tFinish0
 
-            lastPct = 100
             onProgress?.invoke(100, sb.toString())
 
             val detected = TinyAsr.nativeFileLang(fh)
             val audioMs = (totalSamples * 1000L) / RATE
             val decodeMs = decodeNanos / 1_000_000L
             val runMs = pushNanos / 1_000_000L
-            Result(sb.toString(), detected, audioMs, decodeMs, runMs, beam)
+            Result(sb.toString().trim(), detected, audioMs, decodeMs, runMs, beam)
         } finally {
             TinyAsr.nativeFileFree(fh)
         }
@@ -203,10 +210,7 @@ object Transcriber {
                 val obj = arr.optJSONObject(i) ?: continue
                 val text = obj.optString("text", "")
                 if (text.isEmpty()) continue
-                if (sb.isNotEmpty() && !obj.optBoolean("join", false)) {
-                    sb.append(' ')
-                }
-                sb.append(text)
+                Transcript.appendToken(sb, text, forceJoin = obj.optBoolean("join", false))
             }
         } catch (e: Exception) {
             Log.w(TAG, "unparsable chunk: $json", e)
@@ -234,7 +238,7 @@ object Transcriber {
     /**
      * Streams uncompressed PCM/float WAV directly from disk without buffering
      * the whole file into heap. Supports 8, 16, 24, and 32-bit integer PCM plus
-     * 32-bit IEEE float, any channel count, and any sample rate.
+     * 32-bit IEEE float, WAVE_FORMAT_EXTENSIBLE, any channel count, and any sample rate.
      */
     private fun streamWav(
         audio: File,
@@ -269,12 +273,11 @@ object Transcriber {
                     bits = le16(fmtBuf, 14)
                     isFloat = fmt == 3
                     if (fmt == 0xFFFE && fmtBuf.size >= 26) {
-                        // WAVE_FORMAT_EXTENSIBLE: check first 2 bytes of SubFormat GUID (1=PCM, 3=float).
                         val subFmt = le16(fmtBuf, 24)
                         isFloat = subFmt == 3
                         if (subFmt != 1 && subFmt != 3) return false
                     } else if (!isFloat && fmt != 1) {
-                        return false // compressed WAV -> fall back to MediaCodec
+                        return false
                     }
                     if ((sizeUnsigned and 1L) != 0L) skipQuietly(input, 1L)
                 } else if (id == fourcc("data")) {
@@ -298,7 +301,7 @@ object Transcriber {
             val estTotal = if (dataBytes > 0L) dataBytes else (audio.length() - 44L).coerceAtLeast(0L)
             onDuration(((estTotal / bytesPerFrame) * 1000L) / rate)
 
-            val resampler = StreamingResampler(rate, RATE)
+            val resampler = AudioDsp.AntiAliasingResampler(rate, RATE)
             val framesPerRead = 4096
             val rawBuf = ByteArray(framesPerRead * bytesPerFrame)
             var monoBuf = FloatArray(framesPerRead)
@@ -367,14 +370,19 @@ object Transcriber {
                     onSamples(out.first, out.second)
                 }
             }
+
+            val tail = resampler.flush()
+            if (tail.second > 0) {
+                onSamples(tail.first, tail.second)
+            }
             return true
         }
     }
 
     /**
      * Streams encoded audio (`m4a`, `mp3`, `ogg`, `flac`, `opus`, etc.) through
-     * `MediaExtractor` + `MediaCodec` directly into the resampler & native engine
-     * without allocating a growing PCM buffer.
+     * `MediaExtractor` + `MediaCodec` straight into the anti-aliased resampler
+     * and native engine without allocating a growing PCM buffer.
      */
     @Throws(Exception::class)
     private fun streamWithPlatform(
@@ -422,7 +430,7 @@ object Transcriber {
 
                 val info = MediaCodec.BufferInfo()
                 var currentFormat: MediaFormat = format
-                var resampler = StreamingResampler(sampleRate(currentFormat), RATE)
+                var resampler = AudioDsp.AntiAliasingResampler(sampleRate(currentFormat), RATE)
                 var scratchBytes = ByteArray(16 * 1024)
                 var monoBuf = FloatArray(4096)
                 var inputDone = false
@@ -436,7 +444,7 @@ object Transcriber {
 
                     if (!inputDone) {
                         val inIndex = try {
-                            codec.dequeueInputBuffer(10_000)
+                            codec.dequeueInputBuffer(CODEC_TIMEOUT_US)
                         } catch (e: MediaCodec.CodecException) {
                             throw IllegalStateException("Audio decoder error: ${e.message}")
                         }
@@ -458,7 +466,7 @@ object Transcriber {
                     }
 
                     val outIndex = try {
-                        codec.dequeueOutputBuffer(info, 10_000)
+                        codec.dequeueOutputBuffer(info, CODEC_TIMEOUT_US)
                     } catch (e: MediaCodec.CodecException) {
                         throw IllegalStateException("Audio decoder error: ${e.message}")
                     }
@@ -506,7 +514,7 @@ object Transcriber {
                             progressed = true
                             codec.outputFormat?.let {
                                 currentFormat = it
-                                resampler = StreamingResampler(sampleRate(it), RATE)
+                                resampler = AudioDsp.AntiAliasingResampler(sampleRate(it), RATE)
                             }
                         }
                     }
@@ -517,46 +525,17 @@ object Transcriber {
                     }
                     idleLoops = if (progressed) 0 else idleLoops + 1
                 }
+
+                val tail = resampler.flush()
+                if (tail.second > 0) {
+                    onSamples(tail.first, tail.second)
+                }
             } finally {
                 try { codec.stop() } catch (_: Exception) {}
                 try { codec.release() } catch (_: Exception) {}
             }
         } finally {
             try { extractor.release() } catch (_: Exception) {}
-        }
-    }
-
-    /** Stateful streaming linear resampler for constant-memory chunked audio decoding. */
-    private class StreamingResampler(fromRate: Int, toRate: Int) {
-        private val passthrough = fromRate <= 0 || fromRate == toRate
-        private val step = if (passthrough) 1.0 else fromRate.toDouble() / toRate.toDouble()
-        private var pos = 0.0
-        private var prevSample = 0f
-        private var hasPrev = false
-        private var outBuf = FloatArray(4096)
-
-        fun process(input: FloatArray, count: Int): Pair<FloatArray, Int> {
-            if (count <= 0) return outBuf to 0
-            if (passthrough) return input to count
-
-            val maxOut = ((count.toDouble() + 2.0) / step).toInt() + 4
-            if (outBuf.size < maxOut) outBuf = FloatArray(maxOut)
-
-            var outIdx = 0
-            val startOffset = if (hasPrev) -1.0 else 0.0
-            while (pos < count - 1) {
-                val i0 = Math.floor(pos).toInt()
-                val frac = (pos - i0).toFloat()
-                val s0 = if (i0 < 0) prevSample else input[i0]
-                val s1 = input[(i0 + 1).coerceIn(0, count - 1)]
-                outBuf[outIdx++] = s0 + (s1 - s0) * frac
-                pos += step
-                if (pos < startOffset) pos = startOffset
-            }
-            pos -= count
-            prevSample = input[count - 1]
-            hasPrev = true
-            return outBuf to outIdx
         }
     }
 

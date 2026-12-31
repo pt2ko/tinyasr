@@ -4,13 +4,13 @@ Offline, on-device speech recognition rewritten in **Kotlin** for **Android 15 (
 
 No `INTERNET` permission. No accounts. Audio and transcripts never leave the device.
 
-## What's new in v3.4
+## What's new in v3.5
 
-- **Streaming constant-memory decoding** — `Transcriber` streams WAV (8/16/24/32-bit PCM & float) and `MediaCodec` audio (`m4a`, `mp3`, `ogg`, `flac`, `opus`) directly into the native engine in 4-second blocks. Peak heap memory drops from hundreds of MB to ~2 MB even on 30-minute recordings, preventing OOM crashes and GC freezes while overlapping decode and inference.
-- **More accurate & tunable upstream engine** — builds upstream `dkaraush/tinyasr` (`main`, v10+) with `-O3` JNI bridge, smart prime + performance core pinning (`cpu_capacity >= 65%`, leaving little cores free for smooth 120 Hz UI), selectable **Decoding mode** (`Fast` greedy, `Balanced` beam 4, `Accurate` beam 8), and live **CPU threads** (`Auto`, `2`, `4`, `6`) applied immediately without reloading the model.
-- **Live cancellation & real-time speed stats** — cancel long file transcriptions cleanly between chunks, watch words stream in as decoding progresses, and see exact audio duration and real-time speedup (e.g. `28.4× RT`).
-- **Flagship AMOLED Studio redesign** — top-lit obsidian glass cards on pure `#000000`, sapphire/coral/emerald studio action tiles with springy press feedback, a custom 120 Hz symmetric `WaveformView` reacting to real mic RMS levels in both **Record** and **Live** modes, and sleek segmented engine controls.
-- **One-by-one model management** — tap **Manage** to inspect storage and delete any single language pack or companion file individually with confirmation. No bulk "Remove all" button.
+- **Studio Audio DSP for dramatically better accuracy** — `AudioDsp` adds a **Blackman windowed-sinc anti-aliasing resampler** (44.1 / 48 kHz → 16 kHz, preserving sharp consonants like `s`, `sh`, `t`, `k` and Bengali sounds), a single-pole **DC blocker**, gentle quiet-voice **SoftGainNormalizer**, **trailing silence padding** (320 ms files / 240 ms live & dictation) so final words never clip, and smart **punctuation spacing** (including Bengali danda `।`). Toggleable via the **Audio enhance** pill.
+- **Zero-drop Live batching & smooth 120 Hz UI** — replaced Live frame dropping with a coalescing batch queue (never drops mid-sentence words, fewer JNI calls), removed ScrollView `animateLayoutChanges` jank, eliminated `Regex` word-count allocations during streaming, paused hidden `WaveformView` ticks, reserved fast-core headroom in Auto thread mode, and tuned worker priority below the UI thread.
+- **Streaming constant-memory decoding** — `Transcriber` streams WAV (8/16/24/32-bit PCM & float) and `MediaCodec` audio (`m4a`, `mp3`, `ogg`, `flac`, `opus`) directly into the native engine in 4-second blocks (~2 MB peak heap even on 30-minute recordings), with live cancellation and real-time speedup stats (e.g. `28.4× RT`).
+- **Tunable upstream engine** — builds upstream `dkaraush/tinyasr` (`main`, v10+) with `-O3` JNI bridge, prime + performance core pinning, selectable **Decoding mode** (`Fast` greedy, `Balanced` beam 4, `Accurate` beam 8), and live **CPU threads** (`Auto`, `2`, `4`, `6`).
+- **Premium AMOLED Studio UI** — pure `#000000` canvas with top-lit obsidian glass cards, ambient sapphire header divider, tinted studio tiles with springy press feedback, recessed 120 Hz `WaveformView` stage, segmented engine controls, and one-by-one model management (no bulk "Remove all" button).
 - **Smooth in-place updates** — shared signing keystore (`debug.keystore` / `debug.keystore.base64` verified identical), fixed package ID (`dev.tinyasr.app`), and auto-incrementing `versionCode`, preserving all imported models across updates.
 
 ## Repository layout

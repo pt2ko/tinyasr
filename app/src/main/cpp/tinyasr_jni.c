@@ -72,9 +72,11 @@ static int pin_to_big_cores(void) {
 
 static int recommended_threads(int big_cores) {
     if (big_cores > 0) {
-        /* Cap at 6 so at least efficiency cores remain free for the OS/UI. */
-        if (big_cores > 6) return 6;
-        return big_cores < 2 ? 2 : big_cores;
+        /* Leave headroom for UI RenderThread/compositor on One UI 7 while staying fast.
+         * Users can still pick 6 manually in Threads settings for max batch speed. */
+        int target = big_cores >= 3 ? big_cores - 1 : big_cores;
+        if (target > 4) target = 4;
+        return target < 2 ? 2 : target;
     }
 #ifdef __linux__
     long online = sysconf(_SC_NPROCESSORS_ONLN);

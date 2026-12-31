@@ -93,6 +93,13 @@
                 android:text="@string/badge_engine_missing" />
         </LinearLayout>
 
+        <!-- Subtle ambient sapphire divider -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_divider_fade" />
+
         <!-- Inline crash diagnostic card (shown only when a previous crash trace exists) -->
         <LinearLayout
             android:id="@+id/crashCard"
@@ -150,12 +157,11 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Studio Hero Card -->
+        <!-- Studio Hero Card (no animateLayoutChanges to prevent ScrollView relayout jank) -->
         <LinearLayout
             style="@style/Card"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:animateLayoutChanges="true">
+            android:layout_height="wrap_content">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -228,12 +234,12 @@
             <dev.tinyasr.app.WaveformView
                 android:id="@+id/waveform"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="48dp"
                 android:layout_marginTop="14dp"
-                android:background="@drawable/bg_status_strip"
-                android:paddingStart="12dp"
+                android:background="@drawable/bg_waveform_stage"
+                android:paddingStart="14dp"
                 android:paddingTop="8dp"
-                android:paddingEnd="12dp"
+                android:paddingEnd="14dp"
                 android:paddingBottom="8dp"
                 android:visibility="gone" />
 
@@ -617,6 +623,61 @@
                 android:text="@string/threads_hint_auto"
                 android:textColor="@color/on_surface_subtle"
                 android:textSize="11.5sp" />
+
+            <!-- Studio Audio Enhance DSP toggle row -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_status_strip"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/FieldLabel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_enhance"
+                        android:textColor="@color/on_surface" />
+
+                    <TextView
+                        android:id="@+id/enhanceHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/enhance_hint_on"
+                        android:textColor="@color/on_surface_subtle"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/enhanceToggleBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/bg_enhance_on"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:minWidth="58dp"
+                    android:minHeight="48dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="@string/enhance_on"
+                    android:textColor="@color/accent_live"
+                    android:textSize="12sp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
