@@ -31,7 +31,12 @@ object Transcriber {
     )
 
     @Throws(Exception::class)
-    fun transcribe(models: Long, audio: File, lang: String): Result {
+    fun transcribe(
+        models: Long,
+        audio: File,
+        lang: String,
+        onProgress: ((Int) -> Unit)? = null
+    ): Result {
         val t0 = System.currentTimeMillis()
         val pcm = decode(audio)
         val t1 = System.currentTimeMillis()
@@ -51,6 +56,22 @@ object Transcriber {
         }
 
         val sb = StringBuilder()
+        var lastPct = -1
+        fun reportProgress(fallbackFraction: Float) {
+            val cb = onProgress ?: return
+            val nativePct = try {
+                TinyAsr.nativeFileProgress(fh)
+            } catch (_: Throwable) {
+                -1f
+            }
+            val frac = if (nativePct in 0f..1f) nativePct else fallbackFraction
+            val pct = (frac * 100f).toInt().coerceIn(0, 100)
+            if (pct != lastPct) {
+                lastPct = pct
+                cb(pct)
+            }
+        }
+
         return try {
             val step = RATE * 10 // 10-second chunks keep native memory bounded
             var offset = 0
@@ -62,12 +83,14 @@ object Transcriber {
                     val chunk = TinyAsr.nativeFileNext(fh) ?: break
                     appendChunk(sb, chunk)
                 }
+                reportProgress(offset.toFloat() / pcm.size.toFloat())
             }
             TinyAsr.nativeFileFinish(fh)
             while (true) {
                 val chunk = TinyAsr.nativeFileNext(fh) ?: break
                 appendChunk(sb, chunk)
             }
+            reportProgress(1f)
             val detected = TinyAsr.nativeFileLang(fh)
             Result(sb.toString(), detected, t1 - t0, System.currentTimeMillis() - t1)
         } finally {

@@ -38,7 +38,12 @@ class TinyAsrRecognitionService : RecognitionService() {
         active = null
     }
 
-    private fun firstPack(): File? = ModelStore.packs(this).firstOrNull()
+    private fun preferredPack(): File? {
+        val packs = ModelStore.packs(this)
+        if (packs.isEmpty()) return null
+        val saved = Prefs(this).lastPack()
+        return packs.firstOrNull { it.name == saved } ?: packs.first()
+    }
 
     private inner class Session(private val callback: Callback) {
         @Volatile
@@ -60,7 +65,7 @@ class TinyAsrRecognitionService : RecognitionService() {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
-                val pack = firstPack()
+                val pack = preferredPack()
                 val vadFile = ModelStore.vad(this@TinyAsrRecognitionService)
                 if (pack == null || !vadFile.isFile || vadFile.length() == 0L) {
                     safeError(SpeechRecognizer.ERROR_SERVER)
@@ -72,7 +77,8 @@ class TinyAsrRecognitionService : RecognitionService() {
                     return
                 }
 
-                val chosen = resolveLanguage(models, requestedLang)
+                val effectiveLang = requestedLang.ifEmpty { Prefs(this@TinyAsrRecognitionService).choiceFor(pack) ?: "" }
+                val chosen = resolveLanguage(models, effectiveLang)
                 callback.readyForSpeech(Bundle())
                 callback.beginningOfSpeech()
 

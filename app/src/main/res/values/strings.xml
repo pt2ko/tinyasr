@@ -50,6 +50,8 @@
     <string name="save_text">Save</string>
     <string name="share">Share</string>
     <string name="copy_text">Copy</string>
+    <string name="clear_text">Clear</string>
+    <string name="cleared">Transcript cleared</string>
     <string name="use_as_stt">Voice input</string>
     <string name="copy_log">Copy log</string>
     <string name="copy_crash">Copy crash</string>
@@ -64,6 +66,7 @@
     <string name="empty_state">Ready when you are.\nChoose File, Record, or Live.</string>
     <string name="copying_audio">Preparing audio…</string>
     <string name="transcribing">Transcribing…</string>
+    <string name="transcribing_pct">Transcribing… %1$d%%</string>
     <string name="recording">Recording… tap Stop to transcribe</string>
     <string name="recording_empty">The recording was empty</string>
     <string name="live_starting">Starting live…</string>

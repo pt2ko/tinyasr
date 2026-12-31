@@ -60,9 +60,13 @@ class WavRecorder {
 
         try {
             rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                rec.release()
+                throw IllegalStateException("Microphone is busy in another app")
+            }
         } catch (t: Throwable) {
-            rec.release()
-            throw IllegalStateException("Could not start microphone: ${t.message}", t)
+            try { rec.release() } catch (_: Throwable) {}
+            throw IllegalStateException(t.message?.takeIf { it.isNotEmpty() } ?: "Could not start microphone", t)
         }
 
         file = out
@@ -72,6 +76,7 @@ class WavRecorder {
 
         thread = Thread({
             val buf = ByteArray(3200) // 100 ms at 16 kHz mono PCM16
+            var consecutiveErrors = 0
             try {
                 RandomAccessFile(out, "rw").use { raf ->
                     raf.seek(44)
@@ -81,7 +86,13 @@ class WavRecorder {
                         if (n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION) {
                             break
                         }
+                        if (n < 0) {
+                            consecutiveErrors++
+                            if (consecutiveErrors >= 10) break
+                            continue
+                        }
                         if (n > 0) {
+                            consecutiveErrors = 0
                             raf.write(buf, 0, n)
                             dataBytes += n
                         }

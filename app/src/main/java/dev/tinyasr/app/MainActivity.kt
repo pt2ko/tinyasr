@@ -14,14 +14,18 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Html
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -61,6 +65,7 @@ class MainActivity : Activity() {
     private lateinit var parBadge: TextView
     private lateinit var timerBadge: TextView
     private lateinit var wordCountView: TextView
+    private lateinit var clearBtn: TextView
     private lateinit var packView: Spinner
     private lateinit var langView: Spinner
     private lateinit var pickView: Button
@@ -95,6 +100,9 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var lastCrashTrace: String? = null
     private var sessionStartMs = 0L
+    private var smoothedLevel = 0f
+    private var dotPulse: ObjectAnimator? = null
+    private var activePackName: String? = null
 
     private val timerTick = object : Runnable {
         override fun run() {
@@ -172,6 +180,7 @@ class MainActivity : Activity() {
         parBadge = findViewById(R.id.parBadge)
         timerBadge = findViewById(R.id.timerBadge)
         wordCountView = findViewById(R.id.wordCount)
+        clearBtn = findViewById(R.id.clearBtn)
         packView = findViewById(R.id.pack)
         langView = findViewById(R.id.lang)
         pickView = findViewById(R.id.pick)
@@ -196,18 +205,19 @@ class MainActivity : Activity() {
     }
 
     private fun wireActions() {
-        pickView.setOnClickListener { pickAudio() }
-        recView.setOnClickListener { toggleRecording() }
-        liveView.setOnClickListener { toggleLive() }
-        importView.setOnClickListener { importModels() }
-        managePacksBtn.setOnClickListener { showManageModelsDialog() }
+        pickView.setOnClickListener { haptic(it); pickAudio() }
+        recView.setOnClickListener { haptic(it); toggleRecording() }
+        liveView.setOnClickListener { haptic(it); toggleLive() }
+        importView.setOnClickListener { haptic(it); importModels() }
+        managePacksBtn.setOnClickListener { haptic(it); showManageModelsDialog() }
         getModelsBtn.setOnClickListener { openModelsPage() }
-        saveView.setOnClickListener { saveText() }
-        shareView.setOnClickListener { shareText() }
-        copyView.setOnClickListener { copyResult() }
-        logView.setOnClickListener { copyLog() }
+        saveView.setOnClickListener { haptic(it); saveText() }
+        shareView.setOnClickListener { haptic(it); shareText() }
+        copyView.setOnClickListener { haptic(it); copyResult() }
+        clearBtn.setOnClickListener { haptic(it); clearTranscript() }
+        logView.setOnClickListener { haptic(it); copyLog() }
         aboutBtn.setOnClickListener { showAboutDialog() }
-        enableView.setOnClickListener { enableModels() }
+        enableView.setOnClickListener { haptic(it); enableModels() }
         sttView.setOnClickListener { openSttSettings() }
         copyCrashBtn.setOnClickListener { copyCrashTrace() }
         dismissCrashBtn.setOnClickListener {
@@ -221,6 +231,10 @@ class MainActivity : Activity() {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (position in packFiles.indices) {
                     val chosen = packFiles[position]
+                    // Avoid rebuilding the language spinner when Android re-fires selection for the same pack.
+                    if (chosen.name == activePackName && langCodes.isNotEmpty()) return
+                    activePackName = chosen.name
+                    prefs.setLastPack(chosen.name)
                     showLanguagesFor(chosen)
                     updateCompatibilityStatus(chosen)
                 }
@@ -304,7 +318,7 @@ class MainActivity : Activity() {
     // --- model management ---
 
     private fun refreshModels() {
-        val previousName = selectedPack()?.name
+        val previousName = selectedPack()?.name ?: prefs.lastPack()
         val packs = ModelStore.packs(this)
         packFiles.clear()
         packFiles.addAll(packs)
@@ -316,6 +330,7 @@ class MainActivity : Activity() {
         }
         val restoreIndex = packs.indexOfFirst { it.name == previousName }.coerceAtLeast(0)
 
+        activePackName = if (packs.isNotEmpty()) packs[restoreIndex].name else null
         packView.adapter = makeSpinnerAdapter(labels)
         if (packs.isNotEmpty()) {
             packView.setSelection(restoreIndex)
@@ -336,6 +351,7 @@ class MainActivity : Activity() {
         }
 
         val activePack = packs[restoreIndex]
+        prefs.setLastPack(activePack.name)
         showLanguagesFor(activePack)
         updateCompatibilityStatus(activePack)
         updateButtons()
@@ -396,21 +412,52 @@ class MainActivity : Activity() {
             else -> getColor(R.color.accent_warn)
         }
         statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+        updateDotPulse(recorder.isRecording || live)
+    }
+
+    private fun updateDotPulse(active: Boolean) {
+        if (active) {
+            if (dotPulse == null) {
+                dotPulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.35f).apply {
+                    duration = 750L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    start()
+                }
+            }
+        } else {
+            dotPulse?.cancel()
+            dotPulse = null
+            statusDot.alpha = 1f
+        }
     }
 
     private fun updateWordCount() {
         if (hasNoResult()) {
             wordCountView.visibility = View.GONE
+            clearBtn.visibility = View.GONE
             return
         }
         val text = outView.text.toString().trim()
         val count = if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
         if (count == 0) {
             wordCountView.visibility = View.GONE
+            clearBtn.visibility = View.GONE
         } else {
             wordCountView.text = resources.getQuantityString(R.plurals.word_count, count, count)
             wordCountView.visibility = View.VISIBLE
+            clearBtn.visibility = View.VISIBLE
         }
+    }
+
+    private fun clearTranscript() {
+        outView.text = getString(R.string.empty_state)
+        partialView.text = ""
+        metaView.text = ""
+        prefs.setLastResult("", "")
+        updateWordCount()
+        updateButtons()
+        toast(R.string.cleared)
     }
 
     private fun makeSpinnerAdapter(items: List<String>): ArrayAdapter<String> =
@@ -561,6 +608,10 @@ class MainActivity : Activity() {
             .setPositiveButton(R.string.remove) { _, _ ->
                 Engine.get().unload()
                 if (ModelStore.deleteFile(this, file)) {
+                    prefs.clearPack(file.name)
+                    if (activePackName == file.name) {
+                        activePackName = null
+                    }
                     Toast.makeText(
                         this,
                         getString(R.string.pack_deleted, file.name),
@@ -677,6 +728,7 @@ class MainActivity : Activity() {
     private fun toggleRecording() {
         if (recorder.isRecording) {
             stopTimer()
+            setKeepScreenOn(false)
             val wav = recorder.stop()
             updateButtons()
             if (wav != null && wav.length() > 44L) {
@@ -696,6 +748,7 @@ class MainActivity : Activity() {
     private fun startRecording() {
         try {
             recorder.start(File(cacheDir, "rec.wav"))
+            setKeepScreenOn(true)
             startTimer()
             outView.text = ""
             partialView.text = ""
@@ -706,6 +759,7 @@ class MainActivity : Activity() {
         } catch (t: Throwable) {
             Log.e(TAG, "record failed", t)
             stopTimer()
+            setKeepScreenOn(false)
             fail(messageOf(t))
         }
     }
@@ -753,7 +807,9 @@ class MainActivity : Activity() {
         metaView.text = ""
         updateWordCount()
         liveCommitted.setLength(0)
+        smoothedLevel = 0f
         live = true
+        setKeepScreenOn(true)
         levelMeter.progress = 0
         levelMeter.visibility = View.VISIBLE
         setBusy(true, getString(R.string.live_starting))
@@ -762,16 +818,23 @@ class MainActivity : Activity() {
         Engine.get().submit(
             packPath = pack.absolutePath,
             job = { handle ->
+                if (!live) return@submit
                 val chosenLang = resolveLang(wanted, handle.langs)
                 persistLang(pack, chosenLang, handle.langs)
                 TinyAsr.nativePinFast()
                 val session = TinyAsr.nativeSessionNew(handle.models, chosenLang, 0)
-                liveSession = session
                 if (session == 0L) {
                     live = false
                     val reason = TinyAsr.lastErrorOrNull() ?: getString(R.string.err_session)
                     throw IllegalStateException(reason)
                 }
+                // Guard against Stop tapped while the model/session was still loading.
+                if (!live) {
+                    TinyAsr.nativeSessionFree(session)
+                    liveSession = 0L
+                    return@submit
+                }
+                liveSession = session
                 postUi {
                     if (!live) return@postUi
                     statusView.text = getString(R.string.live_running, chosenLang)
@@ -793,6 +856,7 @@ class MainActivity : Activity() {
                     liveSession = 0L
                     postUi {
                         stopTimer()
+                        setKeepScreenOn(false)
                         levelMeter.visibility = View.GONE
                         fail(error)
                     }
@@ -806,7 +870,13 @@ class MainActivity : Activity() {
         val session = liveSession
         if (!live || session == 0L) return
 
-        val meterValue = (level * 100f).toInt().coerceIn(0, 100)
+        // Smooth rise/decay so the live bar glides cleanly on 120 Hz OLED panels.
+        smoothedLevel = if (level > smoothedLevel) {
+            smoothedLevel * 0.30f + level * 0.70f
+        } else {
+            smoothedLevel * 0.55f + level * 0.45f
+        }
+        val meterValue = (smoothedLevel * 100f).toInt().coerceIn(0, 100)
         postUi {
             if (live) levelMeter.progress = meterValue
         }
@@ -838,9 +908,11 @@ class MainActivity : Activity() {
     private fun stopLive(updateUi: Boolean) {
         val session = liveSession
         live = false
+        liveSession = 0L
         mic.stop()
         if (updateUi) {
             stopTimer()
+            setKeepScreenOn(false)
             levelMeter.visibility = View.GONE
             levelMeter.progress = 0
         }
@@ -964,7 +1036,16 @@ class MainActivity : Activity() {
                 postUi { setBusy(true, getString(R.string.transcribing)) }
                 prefs.markInflight("transcribe ${audio.name}")
                 try {
-                    val result = Transcriber.transcribe(handle.models, audio, chosenLang)
+                    val result = Transcriber.transcribe(handle.models, audio, chosenLang) { pct ->
+                        postUi {
+                            if (progress.visibility == View.VISIBLE) {
+                                progress.isIndeterminate = false
+                                progress.max = 100
+                                progress.progress = pct
+                                statusView.text = getString(R.string.transcribing_pct, pct)
+                            }
+                        }
+                    }
                     val shown = result.detectedLang?.takeIf { it.isNotEmpty() } ?: chosenLang
                     postUi {
                         onResult(
@@ -974,6 +1055,7 @@ class MainActivity : Activity() {
                     }
                 } finally {
                     prefs.clearInflight()
+                    cleanupCacheAudio(audio)
                 }
             },
             callback = { error ->
@@ -1212,6 +1294,36 @@ class MainActivity : Activity() {
     private fun hasMic(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    private fun cleanupCacheAudio(audio: File) {
+        try {
+            if (audio.canonicalPath.startsWith(cacheDir.canonicalPath + File.separator)) {
+                audio.delete()
+            }
+        } catch (_: Throwable) {
+            // Best-effort cache cleanup.
+        }
+    }
+
+    private fun setKeepScreenOn(on: Boolean) {
+        try {
+            if (on) {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        } catch (_: Throwable) {
+            // Ignore window state quirks.
+        }
+    }
+
+    private fun haptic(view: View) {
+        try {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        } catch (_: Throwable) {
+            // Ignore haptic quirks.
+        }
+    }
+
     private fun startTimer() {
         ui.removeCallbacks(timerTick)
         sessionStartMs = SystemClock.elapsedRealtime()
@@ -1226,13 +1338,20 @@ class MainActivity : Activity() {
     }
 
     private fun setBusy(isBusy: Boolean, status: String?) {
-        progress.visibility = if (isBusy) View.VISIBLE else View.GONE
+        if (isBusy) {
+            progress.isIndeterminate = true
+            progress.visibility = View.VISIBLE
+        } else {
+            progress.visibility = View.GONE
+            progress.isIndeterminate = true
+        }
         importView.isEnabled = !isBusy
         managePacksBtn.isEnabled = !isBusy
         val hasText = !isBusy && !hasNoResult()
         saveView.isEnabled = hasText
         shareView.isEnabled = hasText
         copyView.isEnabled = hasText
+        clearBtn.isEnabled = hasText
         logView.isEnabled = !isBusy
         sttView.isEnabled = !isBusy
         aboutBtn.isEnabled = !isBusy
@@ -1272,6 +1391,7 @@ class MainActivity : Activity() {
     private fun fail(message: String) {
         if (!live && !recorder.isRecording) {
             stopTimer()
+            setKeepScreenOn(false)
         }
         setBusy(false, getString(R.string.error_prefix, message))
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -1284,6 +1404,8 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         stopTimer()
+        dotPulse?.cancel()
+        setKeepScreenOn(false)
         if (recorder.isRecording) recorder.stop()
         if (live) stopLive(updateUi = false)
         Engine.get().unload()

@@ -52,9 +52,13 @@ class MicCapture {
         }
         try {
             rec.startRecording()
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                rec.release()
+                throw IllegalStateException("Microphone is busy in another app")
+            }
         } catch (t: Throwable) {
-            rec.release()
-            throw IllegalStateException("Could not start microphone: ${t.message}", t)
+            try { rec.release() } catch (_: Throwable) {}
+            throw IllegalStateException(t.message?.takeIf { it.isNotEmpty() } ?: "Could not start microphone", t)
         }
 
         record = rec
@@ -62,13 +66,20 @@ class MicCapture {
         thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buf = ByteArray(Engine.CHUNK_SAMPLES * 2)
+            var consecutiveErrors = 0
             while (running) {
                 val active = record ?: break
                 val n = active.read(buf, 0, buf.size)
                 if (n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION) {
                     break
                 }
-                if (n <= 0) continue
+                if (n < 0) {
+                    consecutiveErrors++
+                    if (consecutiveErrors >= 10) break
+                    continue
+                }
+                if (n == 0) continue
+                consecutiveErrors = 0
                 sink.onChunk(buf, n, computeLevel(buf, n))
             }
         }, "tinyasr-mic").apply { start() }

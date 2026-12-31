@@ -70,6 +70,12 @@ class Prefs(context: Context) {
 
     // --- per pack ---
 
+    fun lastPack(): String? = prefs.getString(KEY_LAST_PACK, null)
+
+    fun setLastPack(name: String) {
+        prefs.edit().putString(KEY_LAST_PACK, name).apply()
+    }
+
     fun choiceFor(pack: File): String? = prefs.getString(KEY_LANG_PREFIX + pack.name, null)
 
     fun setChoice(pack: File, lang: String) {
@@ -82,6 +88,16 @@ class Prefs(context: Context) {
         prefs.edit().putString(KEY_LANGS_PREFIX + pack.name, csv).apply()
     }
 
+    fun clearPack(name: String) {
+        val editor = prefs.edit()
+            .remove(KEY_LANG_PREFIX + name)
+            .remove(KEY_LANGS_PREFIX + name)
+        if (prefs.getString(KEY_LAST_PACK, null) == name) {
+            editor.remove(KEY_LAST_PACK)
+        }
+        editor.apply()
+    }
+
     companion object {
         private const val NAME = "tinyasr"
         private const val KEY_LAST_TEXT = "last_text"
@@ -90,6 +106,7 @@ class Prefs(context: Context) {
         private const val KEY_LAST_CRASH = "last_crash"
         private const val KEY_CRASHES = "crashes"
         private const val KEY_SAFE_MODE = "safe_mode"
+        private const val KEY_LAST_PACK = "last_pack"
         private const val KEY_LANG_PREFIX = "lang:"
         private const val KEY_LANGS_PREFIX = "langs:"
     }

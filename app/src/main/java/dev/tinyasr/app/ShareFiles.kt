@@ -19,12 +19,22 @@ object ShareFiles {
         if (!dir.isDirectory && !dir.mkdirs()) {
             dir = context.cacheDir
         }
+        pruneOldTranscripts(dir)
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val out = File(dir, "transcript-$stamp.txt")
         FileOutputStream(out).use { os ->
             os.write(text.toByteArray(Charsets.UTF_8))
         }
         return out
+    }
+
+    private fun pruneOldTranscripts(dir: File) {
+        val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.startsWith("transcript-") && f.name.endsWith(".txt") && f.lastModified() < cutoff) {
+                f.delete()
+            }
+        }
     }
 
     fun shareUri(context: Context, file: File): Uri? = try {

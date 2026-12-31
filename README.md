@@ -9,10 +9,11 @@ No `INTERNET` permission. No accounts. Audio and transcripts never leave the dev
 - **Kotlin codebase on Gradle 9.3.1 + AGP 9.1.1** — clean built-in Kotlin build targeting Android 15 (API 35), ARM64, and 16 KB page sizes.
 - **Upstream `dkaraush/tinyasr` v10+ engine** — `scripts/build-engine.sh` compiles the latest upstream Rust engine with full **Zapformer** (`arch=1`) and **Zipformer2** support, covering `TZF1`–`TZF7+` packs including Bengali (`gu-bn-pa-si-or-as.tzf.gz`), English, Arabic, and Silero VAD v5/v6. Uses `tinyasr_load_file()` disk streaming and chunked `tinyasr_file_push()`/`next()`/`finish()` for low RAM usage, with exact JNI error reporting via `nativeLastError()`.
 - **One-by-one model management** — tap **Manage** to inspect total storage and delete any single language pack (`*.tzf`) or companion file (`silero_vad.onnx`, `tinylid.bin`, `tinypar.tpar`) individually with confirmation. There is no bulk "Remove all" button.
-- **Clutter-free AMOLED pitch-black interface** — 4 streamlined OLED cards (Studio, Transcript, Models, More) with human-readable language labels, elapsed recording/live timer, live audio level meter, and an About dialog.
+- **Clutter-free AMOLED pitch-black interface** — 4 streamlined OLED cards (Studio, Transcript, Models, More) with human-readable language labels, **Clear** transcript button, elapsed recording/live timer, pulsing active status dot, smoothed live audio level meter, keep-screen-on during recording/live capture, subtle haptic feedback, and an About dialog.
 - **Zero-network privacy** — no `INTERNET` permission inside the app; **Browse HuggingFace models** opens `TelegramMessenger/TinyASR` in your browser.
-- **File, Record & Live transcription** — decodes `m4a`, `mp3`, `ogg`, `wav`, `flac` on device, records 16 kHz mono WAV, streams real-time live captions, and registers a system `RecognitionService`.
-- **Smooth in-place updates** — shared signing keystore and auto-incrementing `versionCode`, preserving all imported models across updates.
+- **File, Record & Live transcription** — decodes `m4a`, `mp3`, `ogg`, `wav`, `flac` on device with live determinate percentage progress, records 16 kHz mono WAV with recording-state/stall guards, streams real-time live captions without early-stop session leaks, and registers a system `RecognitionService` synced to your active model pack and language.
+- **Clean sharing & storage** — properly segmented `FileProvider` share URIs, automatic cleanup of temporary imported cache audio, and 24-hour pruning of exported share files.
+- **Smooth in-place updates** — shared signing keystore (`debug.keystore` / `debug.keystore.base64` verified identical), fixed package ID (`dev.tinyasr.app`), and auto-incrementing `versionCode`, preserving all imported models across updates.
 
 ## Repository layout
 

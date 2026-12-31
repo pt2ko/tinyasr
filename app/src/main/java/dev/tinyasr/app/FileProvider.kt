@@ -75,7 +75,7 @@ class FileProvider : ContentProvider() {
         if (segments.size < 2) throw IllegalArgumentException("bad uri $uri")
         val root = rootFor(ctx, segments[0])
             ?: throw IllegalArgumentException("unknown root in $uri")
-        val rel = segments.subList(1, segments.size).joinToString("/")
+        val rel = segments.subList(1, segments.size).joinToString(File.separator)
         val file = File(root, rel)
         try {
             val rootPath = root.canonicalPath
@@ -100,9 +100,9 @@ class FileProvider : ContentProvider() {
             context.getExternalFilesDir(null)?.let { add(it) }
         }
 
-        private fun rootName(context: Context, root: File): String = when (root) {
-            context.filesDir -> "files"
-            context.cacheDir -> "cache"
+        private fun rootName(context: Context, root: File): String = when {
+            root.canonicalPath == context.filesDir.canonicalPath -> "files"
+            root.canonicalPath == context.cacheDir.canonicalPath -> "cache"
             else -> "external"
         }
 
@@ -113,12 +113,16 @@ class FileProvider : ContentProvider() {
                     val base = root.canonicalPath
                     if (path == base || path.startsWith(base + File.separator)) {
                         val rel = path.substring(base.length).removePrefix(File.separator)
-                        return Uri.Builder()
+                        val builder = Uri.Builder()
                             .scheme("content")
                             .authority(authority(context))
                             .appendPath(rootName(context, root))
-                            .appendPath(rel)
-                            .build()
+                        if (rel.isNotEmpty()) {
+                            rel.split(File.separatorChar)
+                                .filter { it.isNotEmpty() }
+                                .forEach(builder::appendPath)
+                        }
+                        return builder.build()
                     }
                 }
             } catch (e: Exception) {
