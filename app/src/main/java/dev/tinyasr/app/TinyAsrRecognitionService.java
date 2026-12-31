@@ -89,6 +89,10 @@ public class TinyAsrRecognitionService extends RecognitionService {
             MicCapture mic = new MicCapture();
             long models = 0;
             try {
+                if (!TinyAsr.isAvailable()) {
+                    callback.error(SpeechRecognizer.ERROR_SERVER);
+                    return;
+                }
                 File pack = firstPack();
                 if (pack == null || !ModelStore.hasVad(TinyAsrRecognitionService.this)) {
                     callback.error(SpeechRecognizer.ERROR_SERVER);

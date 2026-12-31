@@ -2,37 +2,43 @@ plugins {
     id 'com.android.application'
 }
 
+def tinyasrPrebuiltLib = file("src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a")
+def hasPrebuiltEngine = tinyasrPrebuiltLib.exists()
+def resolvedVersionCode = (project.findProperty('versionCode') ?: '5').toString().toInteger()
+def resolvedVersionName = (project.findProperty('versionName') ?: '2.2').toString()
+
 android {
     namespace 'dev.tinyasr.app'
-    compileSdk 34
-    ndkVersion '27.0.12077973'
+    compileSdk 36
 
     defaultConfig {
         applicationId "dev.tinyasr.app"
-        minSdk 23
-        targetSdk 34
-        versionCode 4
-        versionName "2.1"
+        minSdk 35
+        targetSdk 35
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
 
-        ndk { abiFilters 'arm64-v8a' }
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    signingConfigs {
+        debugConfig {
+            storeFile file("${rootDir}/debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debugConfig
+        }
         release {
             minifyEnabled false
-        }
-    }
-
-    // "core" ships no models (import them from storage); "full" bundles the packs.
-    flavorDimensions 'bundle'
-    productFlavors {
-        core {
-            dimension 'bundle'
-            applicationIdSuffix '.core'
-            versionNameSuffix '-core'
-        }
-        full {
-            dimension 'bundle'
+            signingConfig signingConfigs.debugConfig
         }
     }
 
@@ -41,14 +47,20 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    externalNativeBuild {
-        cmake {
-            path "src/main/cpp/CMakeLists.txt"
-            version "3.22.1"
+    // Automatically link the real Rust engine when scripts/build-engine.sh has
+    // staged libtinyasr.a (e.g. in GitHub Actions CI). Skips cleanly when
+    // Rust/Cargo is unavailable (e.g. cloud UI preview builds).
+    if (hasPrebuiltEngine) {
+        ndkVersion '27.0.12077973'
+        externalNativeBuild {
+            cmake {
+                path "src/main/cpp/CMakeLists.txt"
+                version "3.22.1"
+            }
         }
     }
 
-    // Keep the model packs uncompressed: one less decompression pass on first run.
+    // Keep model packs uncompressed: one less decompression pass on first run.
     androidResources {
         noCompress 'tzf', 'bin', 'onnx'
     }

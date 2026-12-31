@@ -18,10 +18,16 @@ public final class Models {
     }
 
     public static void free(long handle) {
+        if (!TinyAsr.isAvailable() || handle == 0) {
+            return;
+        }
         TinyAsr.nativeFree(handle);
     }
 
     public static String[] langs(long handle) {
+        if (!TinyAsr.isAvailable() || handle == 0) {
+            return new String[0];
+        }
         int n = TinyAsr.nativeLangCount(handle);
         String[] out = new String[n];
         for (int i = 0; i < n; i++) {

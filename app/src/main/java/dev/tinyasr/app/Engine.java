@@ -112,6 +112,9 @@ public final class Engine {
             loadedPath = null;
             langs = null;
         }
+        if (!TinyAsr.isAvailable()) {
+            throw new IllegalStateException(TinyAsr.unavailableReason());
+        }
         synchronized (lock) {
             long h = TinyAsr.load(packPath, ModelStore.vadFile().getAbsolutePath());
             if (h == 0) {

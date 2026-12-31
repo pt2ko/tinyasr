@@ -7,9 +7,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.graphics.Insets;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,6 +17,9 @@ import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
 import android.util.Log;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ProgressBar;
@@ -58,6 +60,11 @@ public class MainActivity extends Activity {
     private final MicCapture mic = new MicCapture();
     private final List<File> packFiles = new ArrayList<>();
 
+    private View rootScroll;
+    private View contentColumn;
+    private TextView engineBadge;
+    private TextView vadBadge;
+    private TextView packBadge;
     private Spinner packView;
     private Spinner langView;
     private Button pickView;
@@ -88,10 +95,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        configureAmoledEdgeToEdge();
         setContentView(R.layout.activity_main);
 
         prefs = new Prefs(this);
 
+        rootScroll = findViewById(R.id.rootScroll);
+        contentColumn = findViewById(R.id.contentColumn);
+        engineBadge = findViewById(R.id.engineBadge);
+        vadBadge = findViewById(R.id.vadBadge);
+        packBadge = findViewById(R.id.packBadge);
         packView = findViewById(R.id.pack);
         langView = findViewById(R.id.lang);
         pickView = findViewById(R.id.pick);
@@ -112,6 +125,7 @@ public class MainActivity extends Activity {
         metaView = findViewById(R.id.meta);
         hintView = findViewById(R.id.hint);
         requireViews();
+        applySystemInsets();
 
         if (prefs.lastText().isEmpty()) {
             outView.setText(getString(R.string.empty_state));
@@ -120,9 +134,6 @@ public class MainActivity extends Activity {
         }
         metaView.setText(prefs.lastMeta());
 
-        // A native crash cannot be caught in-process. The marker is written with
-        // commit() right before entering the engine and cleared right after, so
-        // one still being there means the previous process died inside it.
         String inflight = prefs.takeInflight();
         if (inflight != null) {
             int crashes = prefs.bumpCrash(inflight);
@@ -172,6 +183,37 @@ public class MainActivity extends Activity {
         handleShareIntent(getIntent());
     }
 
+    /** Enforces pure pitch-black edge-to-edge system bars for Android 15 / One UI 7. */
+    private void configureAmoledEdgeToEdge() {
+        Window window = getWindow();
+        window.setDecorFitsSystemWindows(false);
+        WindowInsetsController controller = window.getInsetsController();
+        if (controller != null) {
+            controller.setSystemBarsAppearance(0,
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }
+    }
+
+    private void applySystemInsets() {
+        final int baseLeft = contentColumn.getPaddingLeft();
+        final int baseTop = contentColumn.getPaddingTop();
+        final int baseRight = contentColumn.getPaddingRight();
+        final int baseBottom = contentColumn.getPaddingBottom();
+
+        rootScroll.setOnApplyWindowInsetsListener((v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            contentColumn.setPadding(
+                    baseLeft + insets.left,
+                    baseTop + insets.top,
+                    baseRight + insets.right,
+                    baseBottom + insets.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        rootScroll.requestApplyInsets();
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -181,7 +223,7 @@ public class MainActivity extends Activity {
 
     // --- model management ----------------------------------------------------
 
-    /** UI thread: rebuild the pack list. Never touches the engine. */
+    /** UI thread: rebuild the pack list and status badges. Never touches the engine. */
     private void refreshModels() {
         List<File> packs = ModelStore.packs(this);
         packFiles.clear();
@@ -191,33 +233,59 @@ public class MainActivity extends Activity {
         for (File f : packs) {
             labels.add(f.getName() + "  (" + String.format(Locale.US, "%.1f MB", f.length() / 1048576.0) + ")");
         }
-        packView.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, labels));
+        packView.setAdapter(makeSpinnerAdapter(labels));
+
+        boolean engineReady = TinyAsr.isAvailable();
+        boolean vadReady = ModelStore.hasVad(this);
+        updateStatusBadges(engineReady, vadReady, packs.size());
 
         if (packs.isEmpty()) {
-            langView.setAdapter(new ArrayAdapter<>(this,
-                    android.R.layout.simple_spinner_dropdown_item, new String[0]));
-            statusView.setText(ModelStore.hasVad(this)
-                    ? R.string.status_no_packs
-                    : R.string.status_no_models);
+            langView.setAdapter(makeSpinnerAdapter(new ArrayList<>()));
+            statusView.setText(vadReady ? R.string.status_no_packs : R.string.status_no_models);
             updateButtons();
             return;
         }
-        if (!ModelStore.hasVad(this)) {
+        showLanguagesFor(packs.get(Math.max(0, Math.min(packs.size() - 1, packView.getSelectedItemPosition()))));
+        if (!vadReady) {
             statusView.setText(R.string.status_no_vad);
-            updateButtons();
-            return;
+        } else if (!engineReady) {
+            statusView.setText(R.string.status_engine_missing);
+        } else {
+            statusView.setText(ModelStore.describe(this));
         }
-        statusView.setText(ModelStore.describe(this));
-        showLanguagesFor(packs.get(Math.max(0, packView.getSelectedItemPosition())));
         updateButtons();
+    }
+
+    private void updateStatusBadges(boolean engineReady, boolean vadReady, int packCount) {
+        engineBadge.setText(engineReady ? R.string.badge_engine_ok : R.string.badge_engine_missing);
+        engineBadge.setBackgroundResource(engineReady ? R.drawable.bg_pill_ok : R.drawable.bg_pill_warn);
+        engineBadge.setTextColor(getColor(engineReady ? R.color.accent_live : R.color.accent_warn));
+
+        vadBadge.setText(vadReady ? R.string.badge_vad_ok : R.string.badge_vad_missing);
+        vadBadge.setBackgroundResource(vadReady ? R.drawable.bg_pill_ok : R.drawable.bg_pill_warn);
+        vadBadge.setTextColor(getColor(vadReady ? R.color.accent_live : R.color.accent_warn));
+
+        if (packCount == 0) {
+            packBadge.setText(R.string.badge_packs_none);
+            packBadge.setBackgroundResource(R.drawable.bg_pill_neutral);
+            packBadge.setTextColor(getColor(R.color.on_surface_muted));
+        } else {
+            packBadge.setText(getString(R.string.badge_packs_count, packCount));
+            packBadge.setBackgroundResource(R.drawable.bg_pill_brand);
+            packBadge.setTextColor(getColor(R.color.brand_bright));
+        }
+    }
+
+    private ArrayAdapter<String> makeSpinnerAdapter(List<String> items) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_spinner, items);
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
+        return adapter;
     }
 
     /**
      * Language list without loading the pack: cached from a previous run,
-     * otherwise guessed from the file name (en-ru-uk.tzf -> en,ru,uk). A fixed
-     * language comes first and is the default: with several languages the
-     * engine runs a pass in each and readily settles on "en".
+     * parsed directly from a TZF3–TZF6 header in pure Java, or guessed from
+     * the file name (en-ru-uk.tzf -> en,ru,uk).
      */
     private void showLanguagesFor(File pack) {
         if (pack == null) {
@@ -227,6 +295,13 @@ public class MainActivity extends Activity {
         String cached = prefs.langsFor(pack);
         if (!cached.isEmpty()) {
             for (String c : cached.split(",")) {
+                if (!c.isEmpty() && !codes.contains(c)) {
+                    codes.add(c);
+                }
+            }
+        }
+        if (codes.isEmpty()) {
+            for (String c : ModelStore.readLanguages(pack)) {
                 if (!c.isEmpty() && !codes.contains(c)) {
                     codes.add(c);
                 }
@@ -249,8 +324,7 @@ public class MainActivity extends Activity {
             codes.add("en");
         }
         codes.add(0, AUTO);
-        langView.setAdapter(new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, codes));
+        langView.setAdapter(makeSpinnerAdapter(codes));
 
         String cachedLang = prefs.choiceFor(pack);
         if (cachedLang != null) {
@@ -294,7 +368,50 @@ public class MainActivity extends Activity {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(intent, REQ_IMPORT);
+    }
+
+    private void importUris(List<Uri> uris) {
+        if (uris.isEmpty()) {
+            return;
+        }
+        setBusy(true, getString(R.string.importing, uris.size()));
+        io.execute(() -> {
+            int ok = 0;
+            String lastImported = null;
+            String error = null;
+            for (Uri uri : uris) {
+                try {
+                    File f = ModelStore.importUri(this, uri);
+                    lastImported = f.getName();
+                    ModelStore.log(this, "imported " + f.getName() + " " + f.length());
+                    ok++;
+                } catch (Throwable t) {
+                    Log.e(TAG, "import failed: " + uri, t);
+                    error = messageOf(t);
+                    ModelStore.log(this, "import failed: " + error);
+                }
+            }
+            final int imported = ok;
+            final String name = lastImported;
+            final String err = error;
+            ui.post(() -> {
+                // Rebuild pack list and badges FIRST so our summary message is NOT overwritten.
+                refreshModels();
+                String summary;
+                if (imported > 0 && err == null) {
+                    summary = getString(R.string.imported, imported)
+                            + (imported == 1 && name != null ? " · " + name : "");
+                } else if (imported > 0) {
+                    summary = getString(R.string.imported, imported) + " · " + err;
+                } else {
+                    summary = getString(R.string.error_prefix, err == null ? "import failed" : err);
+                }
+                setBusy(false, summary);
+                Toast.makeText(this, summary, err != null ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+            });
+        });
     }
 
     // --- audio in ------------------------------------------------------------
@@ -375,6 +492,10 @@ public class MainActivity extends Activity {
     }
 
     private void startLive() {
+        if (!TinyAsr.isAvailable()) {
+            fail(TinyAsr.unavailableReason());
+            return;
+        }
         final File pack = selectedPack();
         if (pack == null || prefs.safeMode()) {
             fail(getString(prefs.safeMode() ? R.string.err_safe_mode : R.string.err_no_pack));
@@ -436,8 +557,6 @@ public class MainActivity extends Activity {
         if (!live || session == 0) {
             return;
         }
-        // Drop the chunk instead of queueing without bound: if the recognizer
-        // falls behind real time, old audio is worth less than staying live.
         if (liveQueued.get() > 8) {
             return;
         }
@@ -511,8 +630,6 @@ public class MainActivity extends Activity {
             final String tail = partial[0];
             if (changed[0] || tail != null) {
                 ui.post(() -> {
-                    // Painted even after Stop: the last commits and finish
-                    // arrive while the session is winding down.
                     outView.setText(committed.isEmpty() ? getString(R.string.empty_state) : committed);
                     partialView.setText(tail == null ? "" : tail);
                 });
@@ -546,12 +663,6 @@ public class MainActivity extends Activity {
         return AUTO.equals(s) ? AUTO_CODE : s;
     }
 
-    /**
-     * Which language(s) to hand the engine. A fixed code pins the pack to that
-     * language (one pass, the words asked for); "auto" passes every language,
-     * so the engine runs a pass in each and keeps the surest — much slower, and
-     * for short or unclear audio it readily settles on "en".
-     */
     private String recognizeLangs(String wanted, String[] langs) {
         if (AUTO_CODE.equals(wanted)) {
             List<String> all = new ArrayList<>();
@@ -568,6 +679,10 @@ public class MainActivity extends Activity {
     }
 
     private void transcribe(File audio) {
+        if (!TinyAsr.isAvailable()) {
+            fail(TinyAsr.unavailableReason());
+            return;
+        }
         if (prefs.safeMode()) {
             fail(getString(R.string.err_safe_mode));
             return;
@@ -630,20 +745,24 @@ public class MainActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_VIEW.equals(action)) {
             return;
         }
-        Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
         if (uri == null) {
             uri = intent.getData();
         }
         if (uri == null) {
             return;
         }
+        if (ModelStore.looksLikeModel(this, uri, intent.getType())) {
+            List<Uri> single = new ArrayList<>();
+            single.add(uri);
+            importUris(single);
+            return;
+        }
         final Uri target = uri;
         setBusy(true, getString(R.string.copying_audio));
         io.execute(() -> {
-            File local = null;
             try {
-                local = copyToCache(target, "shared.dat");
-                final File audio = local;
+                File audio = copyToCache(target, "shared.dat");
                 ui.post(() -> transcribe(audio));
             } catch (Throwable t) {
                 Log.e(TAG, "shared audio failed", t);
@@ -681,36 +800,15 @@ public class MainActivity extends Activity {
             ClipData clip = data.getClipData();
             if (clip != null) {
                 for (int i = 0; i < clip.getItemCount(); i++) {
-                    uris.add(clip.getItemAt(i).getUri());
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null) {
+                        uris.add(u);
+                    }
                 }
             } else if (data.getData() != null) {
                 uris.add(data.getData());
             }
-            if (uris.isEmpty()) {
-                return;
-            }
-            setBusy(true, getString(R.string.importing, uris.size()));
-            io.execute(() -> {
-                int ok = 0;
-                String error = null;
-                for (Uri uri : uris) {
-                    try {
-                        File f = ModelStore.importUri(this, uri);
-                        ModelStore.log(this, "imported " + f.getName() + " " + f.length());
-                        ok++;
-                    } catch (Throwable t) {
-                        Log.e(TAG, "import failed: " + uri, t);
-                        error = messageOf(t);
-                    }
-                }
-                final int imported = ok;
-                final String err = error;
-                ui.post(() -> {
-                    setBusy(false, getString(R.string.imported, imported)
-                            + (err != null ? " · " + err : ""));
-                    refreshModels();
-                });
-            });
+            importUris(uris);
             return;
         }
 
@@ -744,7 +842,6 @@ public class MainActivity extends Activity {
         startActivityForResult(intent, REQ_SAVE);
     }
 
-    /** Writes the transcript to shared storage and hands it to any app. */
     private void shareText() {
         if (hasNoResult()) {
             toast(R.string.nothing_to_share);
@@ -789,7 +886,6 @@ public class MainActivity extends Activity {
         toast(R.string.log_copied);
     }
 
-    /** Opens the system speech-recognition picker, where this app can be chosen. */
     private void openSttSettings() {
         Intent intent = new Intent(Settings.ACTION_VOICE_INPUT_SETTINGS);
         try {
@@ -807,13 +903,13 @@ public class MainActivity extends Activity {
 
     // --- helpers -------------------------------------------------------------
 
-    /**
-     * A missing view id is a build-time mistake, but the symptom is a shrug of
-     * a NullPointerException on the first tap. Name it here instead, right at
-     * startup, and put it in the log so "Copy log" can show it.
-     */
     private void requireViews() {
         List<String> missing = new ArrayList<>();
+        check(missing, rootScroll, "rootScroll");
+        check(missing, contentColumn, "contentColumn");
+        check(missing, engineBadge, "engineBadge");
+        check(missing, vadBadge, "vadBadge");
+        check(missing, packBadge, "packBadge");
         check(missing, packView, "pack");
         check(missing, langView, "lang");
         check(missing, pickView, "pick");
@@ -894,13 +990,22 @@ public class MainActivity extends Activity {
     }
 
     private void updateButtons() {
-        boolean canStart = !prefs.safeMode() && !packFiles.isEmpty()
+        boolean canStart = TinyAsr.isAvailable() && !prefs.safeMode() && !packFiles.isEmpty()
                 && ModelStore.hasVad(this) && !recorder.isRecording() && !live;
+        boolean isRecording = recorder.isRecording();
+
         pickView.setEnabled(canStart && progress.getVisibility() != View.VISIBLE);
-        recView.setEnabled(canStart || recorder.isRecording());
-        recView.setText(recorder.isRecording() ? R.string.stop_recording : R.string.record);
+
+        recView.setEnabled(canStart || isRecording);
+        recView.setText(isRecording ? R.string.stop_recording : R.string.record);
+        recView.setBackgroundResource(isRecording
+                ? R.drawable.bg_btn_danger : R.drawable.bg_btn_secondary);
+
         liveView.setEnabled(live || canStart);
         liveView.setText(live ? R.string.stop_live : R.string.live);
+        liveView.setBackgroundResource(live
+                ? R.drawable.bg_btn_live_active : R.drawable.bg_btn_secondary);
+
         enableView.setVisibility(prefs.safeMode() ? View.VISIBLE : View.GONE);
     }
 
@@ -934,7 +1039,6 @@ public class MainActivity extends Activity {
         io.shutdownNow();
     }
 
-    /** AdapterView.OnItemSelectedListener with the boilerplate removed. */
     private abstract static class SimpleItemSelected implements android.widget.AdapterView.OnItemSelectedListener {
         @Override
         public void onNothingSelected(android.widget.AdapterView<?> parent) {

@@ -15,11 +15,33 @@ import java.nio.ByteBuffer;
  */
 public final class TinyAsr {
 
+    private static final boolean NATIVE_LOADED;
+    private static final String LOAD_ERROR;
+
     static {
-        System.loadLibrary("tinyasr_jni");
+        boolean loaded = false;
+        String err = null;
+        try {
+            System.loadLibrary("tinyasr_jni");
+            loaded = true;
+        } catch (UnsatisfiedLinkError e) {
+            err = "native tinyasr_jni library is not bundled in this build";
+        }
+        NATIVE_LOADED = loaded;
+        LOAD_ERROR = err;
     }
 
     private TinyAsr() {
+    }
+
+    /** True when the prebuilt native engine library loaded successfully. */
+    public static boolean isAvailable() {
+        return NATIVE_LOADED;
+    }
+
+    /** Non-null explanation when {@link #isAvailable()} is false. */
+    public static String unavailableReason() {
+        return LOAD_ERROR;
     }
 
     /** The library's version, i.e. the model file generations it reads. */
@@ -70,11 +92,17 @@ public final class TinyAsr {
 
     /** Convenience for a single language. */
     public static long load(String modelPath, String vadPath) {
+        if (!NATIVE_LOADED) {
+            return 0;
+        }
         return nativeLoadPaths(modelPath, vadPath, 0);
     }
 
     /** Convenience that keeps the buffers alive as long as they are needed. */
     public static long load(ByteBuffer model, ByteBuffer vad, int threads) {
+        if (!NATIVE_LOADED) {
+            return 0;
+        }
         return nativeLoadPaths(null, null, threads);
     }
 }

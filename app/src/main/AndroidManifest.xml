@@ -21,7 +21,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|density"
             android:exported="true"
             android:launchMode="singleTop">
 
@@ -37,20 +37,33 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
 
-            <!-- Open an audio file from a file manager (a file type handler,
-                 not a web link). Lint's AppLinkUrlError does not model these;
-                 the missing scheme/host is deliberate. -->
-            <intent-filter
-                tools:ignore="AppLinkUrlError">
+            <!-- Share a model pack (.tzf, .tzf.gz, silero_vad.onnx) to the app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+
+            <!-- Open an audio file from a file manager. -->
+            <intent-filter tools:ignore="AppLinkUrlError">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="audio/*" />
             </intent-filter>
+
+            <!-- Open a model pack (.tzf / .tzf.gz) from a file manager. -->
+            <intent-filter tools:ignore="AppLinkUrlError">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/gzip" />
+                <data android:mimeType="application/x-gzip" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
         </activity>
 
-        <!-- System-wide speech recognition ("Use as phone speech engine"). The
-             service has to be selected in Settings, being installed is not
-             enough. -->
+        <!-- System-wide speech recognition ("Use as phone speech engine"). -->
         <service
             android:name=".TinyAsrRecognitionService"
             android:exported="true"
