@@ -58,9 +58,9 @@ object TinyAsr {
     }
 
     /** Convenience loader streaming a pack + Silero VAD directly from disk. */
-    fun load(modelPath: String, vadPath: String): Long {
+    fun load(modelPath: String, vadPath: String, threads: Int = 0): Long {
         if (!isAvailable) return 0L
-        return nativeLoadPaths(modelPath, vadPath, 0)
+        return nativeLoadPaths(modelPath, vadPath, threads)
     }
 
     /** The library's API/model-format version (v10+ supports Zapformer, Zipformer2, TZF1–TZF7+). */
@@ -87,7 +87,7 @@ object TinyAsr {
     @JvmStatic
     external fun nativeLang(models: Long, index: Int): String?
 
-    /** Pins the calling thread to the big cores; returns their count (0: unknown). */
+    /** Pins the calling thread to the prime + performance cores; returns their count (0: unknown). */
     @JvmStatic
     external fun nativePinFast(): Int
 

@@ -109,7 +109,7 @@ class MicCapture {
     companion object {
         private const val RATE = 16000
 
-        private fun computeLevel(pcm16: ByteArray, length: Int): Float {
+        internal fun computeLevel(pcm16: ByteArray, length: Int): Float {
             val samples = length / 2
             if (samples == 0) return 0f
             var sum = 0.0

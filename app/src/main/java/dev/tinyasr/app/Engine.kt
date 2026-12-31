@@ -1,10 +1,10 @@
 package dev.tinyasr.app
 
+import android.os.Process
 import android.util.Log
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Serialises every native tinyasr call onto a single dedicated daemon thread.
@@ -40,6 +40,31 @@ class Engine private constructor() {
     @Volatile
     private var langs: Array<String> = emptyArray()
 
+    @Volatile
+    private var configuredThreads: Int = 0
+
+    val cancelFileFlag = AtomicBoolean(false)
+
+    /** Updates the inference thread count immediately on any resident model. */
+    fun setThreads(threads: Int) {
+        configuredThreads = threads
+        thread.post {
+            val current = models
+            if (current != 0L && TinyAsr.isAvailable) {
+                try {
+                    TinyAsr.nativeSetThreads(current, threads)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "nativeSetThreads failed", t)
+                }
+            }
+        }
+    }
+
+    /** Signals any running whole-file transcription to stop cleanly between chunks. */
+    fun cancelFileTranscription() {
+        cancelFileFlag.set(true)
+    }
+
     /**
      * Ensures [packPath] is loaded (or keeps the currently loaded pack when
      * [packPath] is `null`, as used by live audio chunks and session finish),
@@ -69,6 +94,7 @@ class Engine private constructor() {
 
     /** Frees the resident pack on the engine thread (no-op if none is loaded). */
     fun unload(after: Runnable? = null) {
+        cancelFileFlag.set(true)
         thread.post {
             freeCurrent()
             after?.run()
@@ -94,13 +120,13 @@ class Engine private constructor() {
         if (packVer > 0 && engineVer > 0 && packVer > engineVer) {
             throw IllegalStateException(
                 "${packFile.name} uses TZF$packVer, but this native engine (v$engineVer) supports up to TZF$engineVer. " +
-                    "Use a TZF1–TZF$engineVer pack or update third_party/tinyasr."
+                    "Use a TZF1–TZF$engineVer pack or update upstream tinyasr."
             )
         }
 
         val vadPath = ModelStore.vadFile().absolutePath
         synchronized(lock) {
-            val handle = TinyAsr.load(packPath, vadPath)
+            val handle = TinyAsr.load(packPath, vadPath, configuredThreads)
             if (handle == 0L) {
                 val reason = TinyAsr.lastErrorOrNull()
                 if (!reason.isNullOrEmpty()) {
@@ -144,6 +170,13 @@ class Engine private constructor() {
         }
 
         override fun run() {
+            // Favorable background priority keeps inference fast without starving
+            // the main UI thread or One UI 7 120 Hz animations.
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            } catch (_: Throwable) {
+                // ignore
+            }
             while (true) {
                 try {
                     queue.take().run()
@@ -167,13 +200,14 @@ class Engine private constructor() {
             instance ?: Engine().also { instance = it }
         }
 
-        /** Converts PCM16LE bytes to normalized float samples in [-1, 1]. */
+        /** Converts PCM16LE bytes to normalized float samples without ByteBuffer allocation. */
         fun pcm16ToFloat(pcm16: ByteArray, length: Int): FloatArray {
             val samples = length / 2
             val out = FloatArray(samples)
-            val buffer = ByteBuffer.wrap(pcm16, 0, samples * 2).order(ByteOrder.LITTLE_ENDIAN)
             for (i in 0 until samples) {
-                out[i] = buffer.short / 32768f
+                val lo = pcm16[2 * i].toInt() and 0xff
+                val hi = pcm16[2 * i + 1].toInt()
+                out[i] = ((hi shl 8) or lo).toShort() / 32768f
             }
             return out
         }

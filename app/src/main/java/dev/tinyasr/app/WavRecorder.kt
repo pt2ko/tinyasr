@@ -32,7 +32,7 @@ class WavRecorder {
 
     @SuppressLint("MissingPermission")
     @Throws(IOException::class)
-    fun start(out: File) {
+    fun start(out: File, onLevel: ((Float) -> Unit)? = null) {
         if (running) return
         var min = AudioRecord.getMinBufferSize(
             RATE,
@@ -95,6 +95,7 @@ class WavRecorder {
                             consecutiveErrors = 0
                             raf.write(buf, 0, n)
                             dataBytes += n
+                            onLevel?.invoke(MicCapture.computeLevel(buf, n))
                         }
                     }
                 }

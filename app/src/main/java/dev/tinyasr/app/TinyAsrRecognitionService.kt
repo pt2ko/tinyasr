@@ -65,25 +65,30 @@ class TinyAsrRecognitionService : RecognitionService() {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
+                val prefs = Prefs(this@TinyAsrRecognitionService)
                 val pack = preferredPack()
                 val vadFile = ModelStore.vad(this@TinyAsrRecognitionService)
                 if (pack == null || !vadFile.isFile || vadFile.length() == 0L) {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
-                models = TinyAsr.load(pack.absolutePath, vadFile.absolutePath)
+                TinyAsr.nativePinFast()
+                models = TinyAsr.load(pack.absolutePath, vadFile.absolutePath, prefs.threadCount())
                 if (models == 0L) {
+                    Log.e(TAG, "service load failed: ${TinyAsr.lastErrorOrNull()}")
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
 
-                val effectiveLang = requestedLang.ifEmpty { Prefs(this@TinyAsrRecognitionService).choiceFor(pack) ?: "" }
+                val effectiveLang = requestedLang.ifEmpty { prefs.choiceFor(pack) ?: "" }
                 val chosen = resolveLanguage(models, effectiveLang)
+                val beam = prefs.beamMode().coerceAtMost(4)
                 callback.readyForSpeech(Bundle())
                 callback.beginningOfSpeech()
 
-                sessionHandle = TinyAsr.nativeSessionNew(models, chosen, 0)
+                sessionHandle = TinyAsr.nativeSessionNew(models, chosen, beam)
                 if (sessionHandle == 0L) {
+                    Log.e(TAG, "service session failed: ${TinyAsr.lastErrorOrNull()}")
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }

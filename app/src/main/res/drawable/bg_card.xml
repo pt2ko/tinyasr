@@ -1,9 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="@color/surface" />
-    <corners android:radius="26dp" />
-    <stroke
-        android:width="1dp"
-        android:color="@color/outline" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Subtle outer rim sheen simulating precision anodized glass on OLED -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="#171A24"
+                android:startColor="#293042" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+    <!-- Deep obsidian card body inset by 1dp -->
+    <item
+        android:bottom="1dp"
+        android:left="1dp"
+        android:right="1dp"
+        android:top="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="@color/surface"
+                android:startColor="@color/surface_top" />
+            <corners android:radius="25dp" />
+        </shape>
+    </item>
+</layer-list>

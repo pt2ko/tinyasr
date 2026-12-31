@@ -3,9 +3,11 @@
  * (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later, v10+ Zapformer +
  * Zipformer2, TZF1-TZF7+, Silero VAD v5/v6).
  *
- * Uses tinyasr_load_file() to stream tensors from disk (low RAM usage on
+ * Uses tinyasr_load_file() to stream quantized tensors from disk (low RAM on
  * mobile), chunked tinyasr_file_push() / tinyasr_file_next() / tinyasr_file_finish()
- * for recordings, and thread-local error reporting for exact diagnostics.
+ * for bounded-memory whole-file decoding, smart performance-core affinity (keeps
+ * efficiency cores free so One UI 7 stays responsive), and thread-local error
+ * reporting for exact diagnostics.
  *
  * All calls for one models object must come from the same thread while a
  * session or file of it is running; the Kotlin side serialises them.
@@ -19,14 +21,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "tinyasr.h"
 
-/* Pins the calling thread to the big cores; returns their count (0: unknown). */
+/*
+ * Pins the calling thread to prime + performance cores (capacity >= 65% of max),
+ * falling back to all online cores if sysfs capacity is unavailable.
+ * Returns the count of selected fast cores (0 if unknown).
+ */
 static int pin_to_big_cores(void) {
 #ifdef __linux__
     static int cap[CPU_SETSIZE];
-    int n = 0, max = 0, big = 0;
+    int n = 0, max = 0, fast = 0;
     for (; n < CPU_SETSIZE; n++) {
         char path[64];
         snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", n);
@@ -36,19 +43,45 @@ static int pin_to_big_cores(void) {
         fclose(f);
         if (cap[n] > max) max = cap[n];
     }
+    if (n == 0 || max <= 0) return 0;
+
     cpu_set_t set;
     CPU_ZERO(&set);
+    /* Include both prime and performance cores (e.g. X4/X925 + A720/A725),
+     * excluding little efficiency cores so UI rendering stays smooth. */
     for (int i = 0; i < n; i++) {
-        if (max > 0 && cap[i] * 10 >= max * 9) {
+        if (cap[i] * 100 >= max * 65) {
             CPU_SET(i, &set);
-            big++;
+            fast++;
         }
     }
-    if (big > 0) sched_setaffinity(0, sizeof set, &set);
-    return big;
+    if (fast == 0) {
+        for (int i = 0; i < n; i++) {
+            if (cap[i] * 10 >= max * 9) {
+                CPU_SET(i, &set);
+                fast++;
+            }
+        }
+    }
+    if (fast > 0) sched_setaffinity(0, sizeof set, &set);
+    return fast;
 #else
     return 0;
 #endif
+}
+
+static int recommended_threads(int big_cores) {
+    if (big_cores > 0) {
+        /* Cap at 6 so at least efficiency cores remain free for the OS/UI. */
+        if (big_cores > 6) return 6;
+        return big_cores < 2 ? 2 : big_cores;
+    }
+#ifdef __linux__
+    long online = sysconf(_SC_NPROCESSORS_ONLN);
+    if (online >= 6) return 4;
+    if (online >= 3) return (int)(online - 1);
+#endif
+    return 2;
 }
 
 static char *dup_utf(JNIEnv *env, jstring s) {
@@ -114,6 +147,13 @@ static const char *resolve_single_lang(const tinyasr_models *m, const char *requ
     return tinyasr_lang(m, 0);
 }
 
+static uint32_t clamp_threads(jint requested, int big_cores) {
+    int t = requested <= 0 ? recommended_threads(big_cores) : (int)requested;
+    if (t < 1) t = 1;
+    if (t > 8) t = 8;
+    return (uint32_t)t;
+}
+
 JNIEXPORT jint JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeVersion(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;
@@ -158,10 +198,11 @@ Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
 
     if (m != NULL) {
         int big = pin_to_big_cores();
-        int t = threads;
-        if (t <= 0) t = big > 0 ? big : 2;
-        if (t > 4) t = 4;
-        tinyasr_set_threads(m, (uint32_t)t);
+        uint32_t t = clamp_threads(threads, big);
+        tinyasr_set_threads(m, t);
+        __android_log_print(ANDROID_LOG_INFO, "tinyasr",
+                            "loaded engine v%u (fast_cores=%d, threads=%u)",
+                            tinyasr_version(), big, t);
     }
     return (jlong)(intptr_t)m;
 }
@@ -169,24 +210,28 @@ Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
 JNIEXPORT void JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeFree(JNIEnv *env, jclass clazz, jlong m) {
     (void)env; (void)clazz;
+    if (m == 0) return;
     tinyasr_free((tinyasr_models *)(intptr_t)m);
 }
 
 JNIEXPORT jint JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeChunkMs(JNIEnv *env, jclass clazz, jlong m) {
     (void)env; (void)clazz;
+    if (m == 0) return 0;
     return (jint)tinyasr_chunk_ms((const tinyasr_models *)(intptr_t)m);
 }
 
 JNIEXPORT jint JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeLangCount(JNIEnv *env, jclass clazz, jlong m) {
     (void)env; (void)clazz;
+    if (m == 0) return 0;
     return (jint)tinyasr_lang_count((const tinyasr_models *)(intptr_t)m);
 }
 
 JNIEXPORT jstring JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeLang(JNIEnv *env, jclass clazz, jlong m, jint i) {
     (void)clazz;
+    if (m == 0 || i < 0) return NULL;
     const char *c = tinyasr_lang((const tinyasr_models *)(intptr_t)m, (uint32_t)i);
     return c == NULL ? NULL : (*env)->NewStringUTF(env, c);
 }
@@ -200,7 +245,9 @@ Java_dev_tinyasr_app_TinyAsr_nativePinFast(JNIEnv *env, jclass clazz) {
 JNIEXPORT void JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeSetThreads(JNIEnv *env, jclass clazz, jlong m, jint n) {
     (void)env; (void)clazz;
-    tinyasr_set_threads((tinyasr_models *)(intptr_t)m, (uint32_t)(n < 1 ? 1 : n));
+    if (m == 0) return;
+    int big = pin_to_big_cores();
+    tinyasr_set_threads((tinyasr_models *)(intptr_t)m, clamp_threads(n, big));
 }
 
 /* ---- streaming ---------------------------------------------------------- */
@@ -224,8 +271,9 @@ Java_dev_tinyasr_app_TinyAsr_nativeSessionNew(JNIEnv *env, jclass clazz, jlong m
         return 0;
     }
     char err[256] = {0};
+    uint32_t clamped_beam = (uint32_t)(beam < 0 ? 0 : (beam > 16 ? 16 : beam));
     tinyasr_session *session = tinyasr_session_new(models, chosen, NULL,
-                                                   (uint32_t)(beam < 0 ? 0 : beam),
+                                                   clamped_beam,
                                                    0, err, sizeof err);
     if (session == NULL) {
         set_last_error(err[0] != '\0' ? err : "tinyasr_session_new failed");
@@ -269,6 +317,7 @@ Java_dev_tinyasr_app_TinyAsr_nativeSessionLang(JNIEnv *env, jclass clazz, jlong 
 JNIEXPORT void JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeSessionFree(JNIEnv *env, jclass clazz, jlong s) {
     (void)env; (void)clazz;
+    if (s == 0) return;
     tinyasr_session_free((tinyasr_session *)(intptr_t)s);
 }
 
@@ -293,8 +342,8 @@ Java_dev_tinyasr_app_TinyAsr_nativeFileNew(JNIEnv *env, jclass clazz, jlong m,
         return 0;
     }
     char err[256] = {0};
-    tinyasr_file *f = tinyasr_file_new(models, chosen, (uint32_t)(beam < 0 ? 0 : beam),
-                                       err, sizeof err);
+    uint32_t clamped_beam = (uint32_t)(beam < 0 ? 0 : (beam > 16 ? 16 : beam));
+    tinyasr_file *f = tinyasr_file_new(models, chosen, clamped_beam, err, sizeof err);
     if (f == NULL) {
         set_last_error(err[0] != '\0' ? err : "tinyasr_file_new failed");
         __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_file_new(%s): %s",
@@ -343,11 +392,13 @@ Java_dev_tinyasr_app_TinyAsr_nativeFileLang(JNIEnv *env, jclass clazz, jlong f) 
 JNIEXPORT jfloat JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeFileProgress(JNIEnv *env, jclass clazz, jlong f) {
     (void)env; (void)clazz;
+    if (f == 0) return -1.0f;
     return (jfloat)tinyasr_file_progress((const tinyasr_file *)(intptr_t)f);
 }
 
 JNIEXPORT void JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeFileFree(JNIEnv *env, jclass clazz, jlong f) {
     (void)env; (void)clazz;
+    if (f == 0) return;
     tinyasr_file_free((tinyasr_file *)(intptr_t)f);
 }

@@ -3,6 +3,7 @@
     android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/background"
     android:clipToPadding="false"
     android:fillViewport="true"
     android:overScrollMode="ifContentScrolls"
@@ -14,11 +15,11 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="16dp"
-        android:paddingTop="18dp"
+        android:paddingTop="16dp"
         android:paddingEnd="16dp"
-        android:paddingBottom="28dp">
+        android:paddingBottom="32dp">
 
-        <!-- Minimal AMOLED header -->
+        <!-- Flagship AMOLED header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -28,16 +29,16 @@
             android:paddingStart="4dp"
             android:paddingTop="8dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="12dp">
+            android:paddingBottom="14dp">
 
             <FrameLayout
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
                 android:background="@drawable/bg_logo_tile">
 
                 <ImageView
-                    android:layout_width="26dp"
-                    android:layout_height="26dp"
+                    android:layout_width="27dp"
+                    android:layout_height="27dp"
                     android:layout_gravity="center"
                     android:contentDescription="@string/app_name"
                     android:src="@drawable/ic_tinyasr" />
@@ -54,10 +55,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="-0.03"
+                    android:letterSpacing="-0.035"
                     android:text="@string/app_name"
                     android:textColor="@color/on_surface"
-                    android:textSize="26sp"
+                    android:textSize="27sp"
                     android:textStyle="bold" />
 
                 <LinearLayout
@@ -92,12 +93,12 @@
                 android:text="@string/badge_engine_missing" />
         </LinearLayout>
 
-        <!-- inline crash diagnostic card (shown only when a previous crash trace exists) -->
+        <!-- Inline crash diagnostic card (shown only when a previous crash trace exists) -->
         <LinearLayout
             android:id="@+id/crashCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginBottom="12dp"
             android:background="@drawable/bg_card_crash"
             android:orientation="vertical"
             android:paddingStart="18dp"
@@ -149,12 +150,12 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Studio card (primary action stage) -->
+        <!-- Studio Hero Card -->
         <LinearLayout
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp">
+            android:animateLayoutChanges="true">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -180,6 +181,7 @@
                     android:visibility="gone" />
             </LinearLayout>
 
+            <!-- Tinted studio action tiles -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -188,64 +190,90 @@
 
                 <Button
                     android:id="@+id/pick"
-                    style="@style/ButtonSecondary"
+                    style="@style/ButtonTile"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:background="@drawable/bg_tile_file"
                     android:drawableTop="@drawable/ic_audio_file"
-                    android:drawablePadding="8dp"
-                    android:paddingTop="16dp"
-                    android:paddingBottom="16dp"
+                    android:drawablePadding="9dp"
                     android:text="@string/audio_file" />
 
                 <Button
                     android:id="@+id/rec"
-                    style="@style/ButtonSecondary"
+                    style="@style/ButtonTile"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
+                    android:background="@drawable/bg_tile_rec"
                     android:drawableTop="@drawable/ic_mic"
-                    android:drawablePadding="8dp"
-                    android:paddingTop="16dp"
-                    android:paddingBottom="16dp"
+                    android:drawablePadding="9dp"
                     android:text="@string/record" />
 
                 <Button
                     android:id="@+id/live"
-                    style="@style/ButtonSecondary"
+                    style="@style/ButtonTile"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
+                    android:background="@drawable/bg_tile_live"
                     android:drawableTop="@drawable/ic_live"
-                    android:drawablePadding="8dp"
-                    android:paddingTop="16dp"
-                    android:paddingBottom="16dp"
+                    android:drawablePadding="9dp"
                     android:text="@string/live" />
             </LinearLayout>
 
-            <ProgressBar
-                android:id="@+id/prog"
-                style="?android:attr/progressBarStyleHorizontal"
+            <!-- Real-time 120 Hz OLED audio waveform (Record & Live) -->
+            <dev.tinyasr.app.WaveformView
+                android:id="@+id/waveform"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_status_strip"
+                android:paddingStart="12dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone" />
+
+            <!-- Progress + Cancel row for file transcription -->
+            <LinearLayout
+                android:id="@+id/progressRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:indeterminate="true"
-                android:indeterminateTint="@color/brand_bright"
-                android:visibility="gone" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:visibility="gone">
 
-            <ProgressBar
-                android:id="@+id/levelMeter"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="6dp"
-                android:layout_marginTop="12dp"
-                android:max="100"
-                android:progress="0"
-                android:progressBackgroundTint="@color/surface_elevated"
-                android:progressTint="@color/accent_live"
-                android:visibility="gone" />
+                <ProgressBar
+                    android:id="@+id/prog"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="0dp"
+                    android:layout_height="8dp"
+                    android:layout_weight="1"
+                    android:indeterminate="true"
+                    android:indeterminateTint="@color/brand_bright"
+                    android:progressDrawable="@drawable/bg_progress_sapphire" />
+
+                <TextView
+                    android:id="@+id/cancelBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:background="?android:attr/selectableItemBackgroundBorderless"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="@string/cancel"
+                    android:textColor="@color/accent_record"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/status"
@@ -263,7 +291,7 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- Transcript card -->
+        <!-- Transcript Card -->
         <LinearLayout
             android:id="@+id/resultCard"
             style="@style/Card"
@@ -297,7 +325,7 @@
                     android:id="@+id/clearBtn"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginStart="4dp"
                     android:background="?android:attr/selectableItemBackgroundBorderless"
                     android:fontFamily="sans-serif-medium"
                     android:gravity="center"
@@ -323,11 +351,11 @@
                     android:id="@+id/out"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:lineSpacingMultiplier="1.42"
-                    android:minHeight="112dp"
+                    android:lineSpacingMultiplier="1.45"
+                    android:minHeight="118dp"
                     android:textColor="@color/on_surface"
                     android:textIsSelectable="true"
-                    android:textSize="18sp" />
+                    android:textSize="18.5sp" />
 
                 <TextView
                     android:id="@+id/partial"
@@ -346,6 +374,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
+                android:fontFamily="sans-serif-medium"
                 android:textColor="@color/on_surface_muted"
                 android:textSize="12sp" />
 
@@ -392,7 +421,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Models card (clean selectors + Import + per-file Manage) -->
+        <!-- Engine & Models Card -->
         <LinearLayout
             style="@style/Card"
             android:layout_width="match_parent"
@@ -481,10 +510,118 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp" />
 
-            <LinearLayout
+            <!-- Decoding mode segmented selector -->
+            <TextView
+                style="@style/FieldLabel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:text="@string/label_decoding" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp">
+
+                <TextView
+                    android:id="@+id/beamFastBtn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/beam_fast" />
+
+                <TextView
+                    android:id="@+id/beamBalancedBtn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/beam_balanced" />
+
+                <TextView
+                    android:id="@+id/beamAccurateBtn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/beam_accurate" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/beamHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="@string/beam_hint_balanced"
+                android:textColor="@color/on_surface_subtle"
+                android:textSize="11.5sp" />
+
+            <!-- CPU Threads segmented selector -->
+            <TextView
+                style="@style/FieldLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/label_threads" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_segment_track"
+                android:orientation="horizontal"
+                android:padding="4dp">
+
+                <TextView
+                    android:id="@+id/threadsAutoBtn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/threads_auto" />
+
+                <TextView
+                    android:id="@+id/threads2Btn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/threads_2" />
+
+                <TextView
+                    android:id="@+id/threads4Btn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/threads_4" />
+
+                <TextView
+                    android:id="@+id/threads6Btn"
+                    style="@style/SegmentPill"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/threads_6" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/threadsHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="@string/threads_hint_auto"
+                android:textColor="@color/on_surface_subtle"
+                android:textSize="11.5sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
                 android:orientation="horizontal">
 
                 <Button
@@ -592,7 +729,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="16dp"
             android:gravity="center"
             android:text="@string/meta_local"
             android:textColor="@color/on_surface_subtle"

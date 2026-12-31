@@ -114,6 +114,30 @@
         <item name="android:stateListAnimator">@null</item>
     </style>
 
+    <style name="ButtonTile" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textColor">@color/btn_secondary_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">13.5sp</item>
+        <item name="android:minHeight">88dp</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingBottom">16dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="SegmentPill" parent="">
+        <item name="android:background">@drawable/bg_segment_idle</item>
+        <item name="android:textColor">@color/on_surface_muted</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
     <style name="Button" parent="ButtonSecondary" />
 
     <style name="AmoledSpinner" parent="@android:style/Widget.Material.Spinner">

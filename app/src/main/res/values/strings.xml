@@ -4,13 +4,29 @@
     <string name="app_tagline">Offline speech · on device</string>
 
     <!-- sections -->
-    <string name="section_models">Models</string>
+    <string name="section_models">Engine &amp; models</string>
     <string name="section_transcribe">Studio</string>
     <string name="section_transcript">Transcript</string>
     <string name="section_more">More</string>
     <string name="section_crash">Previous crash captured</string>
     <string name="label_pack">Model pack</string>
     <string name="label_language">Language</string>
+    <string name="label_decoding">Decoding mode</string>
+    <string name="label_threads">CPU threads</string>
+
+    <!-- engine tuning segments -->
+    <string name="beam_fast">Fast</string>
+    <string name="beam_balanced">Balanced</string>
+    <string name="beam_accurate">Accurate</string>
+    <string name="beam_hint_fast">Greedy decode · lowest latency &amp; battery</string>
+    <string name="beam_hint_balanced">Beam 4 · recommended speed &amp; accuracy</string>
+    <string name="beam_hint_accurate">Beam 8 · maximum accuracy for noisy audio</string>
+    <string name="threads_auto">Auto</string>
+    <string name="threads_2">2</string>
+    <string name="threads_4">4</string>
+    <string name="threads_6">6</string>
+    <string name="threads_hint_auto">Performance cores pinned · smooth 120 Hz UI</string>
+    <string name="threads_hint_fixed">%1$d worker threads active on loaded engine</string>
 
     <!-- status pills -->
     <string name="badge_engine_ok">Engine v%1$d</string>
@@ -35,6 +51,7 @@
     <string name="stop_recording">Stop</string>
     <string name="live">Live</string>
     <string name="stop_live">Stop</string>
+    <string name="cancel">Cancel</string>
     <string name="import_models">Import</string>
     <string name="manage_packs">Manage</string>
     <string name="get_models">Browse HuggingFace models ↗</string>
@@ -67,13 +84,16 @@
     <string name="copying_audio">Preparing audio…</string>
     <string name="transcribing">Transcribing…</string>
     <string name="transcribing_pct">Transcribing… %1$d%%</string>
+    <string name="cancelling">Cancelling…</string>
+    <string name="cancelled">Transcription cancelled</string>
     <string name="recording">Recording… tap Stop to transcribe</string>
     <string name="recording_empty">The recording was empty</string>
     <string name="live_starting">Starting live…</string>
     <string name="live_running">Live · %1$s</string>
     <string name="live_silent">Listening…</string>
-    <string name="meta_live">live session</string>
-    <string name="meta_file">%1$s · decode %2$d ms · transcribe %3$d ms</string>
+    <string name="meta_live">live session · %1$s</string>
+    <string name="meta_file_fast">%1$s · %2$s · %3$.1f× RT · %4$d ms · %5$s</string>
+    <string name="meta_file">%1$s · decode %2$d ms · transcribe %3$d ms · %4$s</string>
     <string name="meta_local">AMOLED black · 100% offline · zero network</string>
 
     <!-- status -->
@@ -109,9 +129,9 @@
     <!-- explainer -->
     <string name="how_it_works">About</string>
     <string name="about_text">
-        <b>Models</b> — works with TelegramMessenger/TinyASR packs including Bengali (<b>gu-bn-pa-si-or-as.tzf.gz</b>), English, Arabic, and Zapformer/Zipformer2 TZF1–TZF7+ packs, plus <b>silero_vad.onnx.gz</b> (v5 &amp; v6). Share or open files directly from Files or Telegram; installed models survive updates.\n\n
-        <b>One-by-one removal</b> — tap <b>Manage</b> to inspect size and delete individual model files without removing the rest.\n\n
-        <b>Modes</b> — <b>File</b> decodes m4a, mp3, ogg, wav, flac; <b>Record</b> captures full-context voice notes; <b>Live</b> streams captions in real time.\n\n
+        <b>Engine</b> — upstream <b>dkaraush/tinyasr</b> INT4 engine compiled with full release LTO and ARM64 NEON / dotprod / i8mm acceleration. Supports Zapformer (arch=1), Zipformer2, TZF1–TZF7+ packs (including Bengali <b>gu-bn-pa-si-or-as.tzf.gz</b>, English, Arabic), and Silero VAD v5/v6.\n\n
+        <b>Speed &amp; accuracy</b> — streaming audio decode keeps RAM under ~2 MB even for 30-minute files, with prime + performance core pinning, live cancellation, and selectable beam search (<b>Fast</b>, <b>Balanced</b> beam 4, <b>Accurate</b> beam 8).\n\n
+        <b>One-by-one removal</b> — tap <b>Manage</b> to inspect storage and delete individual models without affecting the rest.\n\n
         Zero network permission inside this app. Audio and transcripts stay on your device.
     </string>
     <string name="stt_hint">Choose tinyasr in the list. Being installed is not enough — it has to be selected.</string>

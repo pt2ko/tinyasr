@@ -5,7 +5,8 @@ import java.io.File
 
 /**
  * Typed access to persisted app preferences, including the last transcript,
- * per-pack language choices, and crash recovery markers.
+ * per-pack language choices, engine performance/accuracy settings, and crash
+ * recovery markers.
  */
 class Prefs(context: Context) {
 
@@ -23,6 +24,30 @@ class Prefs(context: Context) {
             .putString(KEY_LAST_TEXT, text)
             .putString(KEY_LAST_META, meta)
             .apply()
+    }
+
+    // --- engine tuning ---
+
+    /** Beam width for decoding: 0 (Fast greedy), 4 (Balanced, default), 8 (Accurate). */
+    fun beamMode(): Int = when (val v = prefs.getInt(KEY_BEAM_MODE, DEFAULT_BEAM)) {
+        0, 4, 8 -> v
+        else -> DEFAULT_BEAM
+    }
+
+    fun setBeamMode(beam: Int) {
+        val safe = if (beam == 0 || beam == 4 || beam == 8) beam else DEFAULT_BEAM
+        prefs.edit().putInt(KEY_BEAM_MODE, safe).apply()
+    }
+
+    /** Inference threads: 0 (Auto, default), 2, 4, or 6. */
+    fun threadCount(): Int = when (val v = prefs.getInt(KEY_THREADS, 0)) {
+        0, 2, 4, 6 -> v
+        else -> 0
+    }
+
+    fun setThreadCount(threads: Int) {
+        val safe = if (threads == 0 || threads == 2 || threads == 4 || threads == 6) threads else 0
+        prefs.edit().putInt(KEY_THREADS, safe).apply()
     }
 
     // --- crash marker ---
@@ -99,9 +124,12 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_BEAM = 4
         private const val NAME = "tinyasr"
         private const val KEY_LAST_TEXT = "last_text"
         private const val KEY_LAST_META = "last_meta"
+        private const val KEY_BEAM_MODE = "beam_mode"
+        private const val KEY_THREADS = "threads"
         private const val KEY_INFLIGHT = "inflight"
         private const val KEY_LAST_CRASH = "last_crash"
         private const val KEY_CRASHES = "crashes"

@@ -1,6 +1,8 @@
 package dev.tinyasr.app
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -14,13 +16,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Html
 import android.util.Log
-import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
@@ -39,6 +38,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -68,6 +68,15 @@ class MainActivity : Activity() {
     private lateinit var clearBtn: TextView
     private lateinit var packView: Spinner
     private lateinit var langView: Spinner
+    private lateinit var beamFastBtn: TextView
+    private lateinit var beamBalancedBtn: TextView
+    private lateinit var beamAccurateBtn: TextView
+    private lateinit var beamHint: TextView
+    private lateinit var threadsAutoBtn: TextView
+    private lateinit var threads2Btn: TextView
+    private lateinit var threads4Btn: TextView
+    private lateinit var threads6Btn: TextView
+    private lateinit var threadsHint: TextView
     private lateinit var pickView: Button
     private lateinit var recView: Button
     private lateinit var liveView: Button
@@ -81,8 +90,10 @@ class MainActivity : Activity() {
     private lateinit var logView: Button
     private lateinit var aboutBtn: Button
     private lateinit var enableView: Button
+    private lateinit var waveform: WaveformView
+    private lateinit var progressRow: View
     private lateinit var progress: ProgressBar
-    private lateinit var levelMeter: ProgressBar
+    private lateinit var cancelBtn: TextView
     private lateinit var statusView: TextView
     private lateinit var outView: TextView
     private lateinit var partialView: TextView
@@ -94,13 +105,15 @@ class MainActivity : Activity() {
     @Volatile
     private var liveSession = 0L
 
+    @Volatile
+    private var transcribingFile = false
+
     private val liveCommitted = StringBuilder()
     private val liveQueued = AtomicInteger()
 
     private lateinit var prefs: Prefs
     private var lastCrashTrace: String? = null
     private var sessionStartMs = 0L
-    private var smoothedLevel = 0f
     private var dotPulse: ObjectAnimator? = null
     private var activePackName: String? = null
 
@@ -123,6 +136,8 @@ class MainActivity : Activity() {
         configureAmoledEdgeToEdge()
 
         prefs = Prefs(this)
+        Engine.get().setThreads(prefs.threadCount())
+
         bindViews()
         applySystemInsets()
         showLastCrashIfPresent()
@@ -139,6 +154,8 @@ class MainActivity : Activity() {
         }
 
         wireActions()
+        updateBeamSegments(prefs.beamMode())
+        updateThreadSegments(prefs.threadCount())
 
         when {
             prefs.safeMode() -> {
@@ -151,7 +168,8 @@ class MainActivity : Activity() {
         }
 
         contentColumn.alpha = 0f
-        contentColumn.animate().alpha(1f).setDuration(200L).start()
+        contentColumn.translationY = 12f
+        contentColumn.animate().alpha(1f).translationY(0f).setDuration(240L).start()
 
         updateButtons()
         io.execute {
@@ -183,6 +201,15 @@ class MainActivity : Activity() {
         clearBtn = findViewById(R.id.clearBtn)
         packView = findViewById(R.id.pack)
         langView = findViewById(R.id.lang)
+        beamFastBtn = findViewById(R.id.beamFastBtn)
+        beamBalancedBtn = findViewById(R.id.beamBalancedBtn)
+        beamAccurateBtn = findViewById(R.id.beamAccurateBtn)
+        beamHint = findViewById(R.id.beamHint)
+        threadsAutoBtn = findViewById(R.id.threadsAutoBtn)
+        threads2Btn = findViewById(R.id.threads2Btn)
+        threads4Btn = findViewById(R.id.threads4Btn)
+        threads6Btn = findViewById(R.id.threads6Btn)
+        threadsHint = findViewById(R.id.threadsHint)
         pickView = findViewById(R.id.pick)
         recView = findViewById(R.id.rec)
         liveView = findViewById(R.id.live)
@@ -196,8 +223,10 @@ class MainActivity : Activity() {
         logView = findViewById(R.id.logBtn)
         aboutBtn = findViewById(R.id.aboutBtn)
         enableView = findViewById(R.id.enableBtn)
+        waveform = findViewById(R.id.waveform)
+        progressRow = findViewById(R.id.progressRow)
         progress = findViewById(R.id.prog)
-        levelMeter = findViewById(R.id.levelMeter)
+        cancelBtn = findViewById(R.id.cancelBtn)
         statusView = findViewById(R.id.status)
         outView = findViewById(R.id.out)
         partialView = findViewById(R.id.partial)
@@ -205,19 +234,28 @@ class MainActivity : Activity() {
     }
 
     private fun wireActions() {
-        pickView.setOnClickListener { haptic(it); pickAudio() }
-        recView.setOnClickListener { haptic(it); toggleRecording() }
-        liveView.setOnClickListener { haptic(it); toggleLive() }
-        importView.setOnClickListener { haptic(it); importModels() }
-        managePacksBtn.setOnClickListener { haptic(it); showManageModelsDialog() }
+        listOf(pickView, recView, liveView, importView, managePacksBtn, copyView, saveView, shareView)
+            .forEach { UiMotion.attachPressScale(it) }
+
+        pickView.setOnClickListener { UiMotion.haptic(it); pickAudio() }
+        recView.setOnClickListener { UiMotion.haptic(it); toggleRecording() }
+        liveView.setOnClickListener { UiMotion.haptic(it); toggleLive() }
+        importView.setOnClickListener { UiMotion.haptic(it); importModels() }
+        managePacksBtn.setOnClickListener { UiMotion.haptic(it); showManageModelsDialog() }
         getModelsBtn.setOnClickListener { openModelsPage() }
-        saveView.setOnClickListener { haptic(it); saveText() }
-        shareView.setOnClickListener { haptic(it); shareText() }
-        copyView.setOnClickListener { haptic(it); copyResult() }
-        clearBtn.setOnClickListener { haptic(it); clearTranscript() }
-        logView.setOnClickListener { haptic(it); copyLog() }
+        saveView.setOnClickListener { UiMotion.haptic(it); saveText() }
+        shareView.setOnClickListener { UiMotion.haptic(it); shareText() }
+        copyView.setOnClickListener { UiMotion.haptic(it); copyResult() }
+        clearBtn.setOnClickListener { UiMotion.haptic(it); clearTranscript() }
+        cancelBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            cancelBtn.isEnabled = false
+            statusView.setText(R.string.cancelling)
+            Engine.get().cancelFileTranscription()
+        }
+        logView.setOnClickListener { UiMotion.haptic(it); copyLog() }
         aboutBtn.setOnClickListener { showAboutDialog() }
-        enableView.setOnClickListener { haptic(it); enableModels() }
+        enableView.setOnClickListener { UiMotion.haptic(it); enableModels() }
         sttView.setOnClickListener { openSttSettings() }
         copyCrashBtn.setOnClickListener { copyCrashTrace() }
         dismissCrashBtn.setOnClickListener {
@@ -226,12 +264,22 @@ class MainActivity : Activity() {
             crashCard.visibility = View.GONE
         }
 
+        // Decoding mode (beam search accuracy)
+        beamFastBtn.setOnClickListener { selectBeam(it, 0) }
+        beamBalancedBtn.setOnClickListener { selectBeam(it, 4) }
+        beamAccurateBtn.setOnClickListener { selectBeam(it, 8) }
+
+        // CPU thread scaling (applied immediately to resident engine)
+        threadsAutoBtn.setOnClickListener { selectThreads(it, 0) }
+        threads2Btn.setOnClickListener { selectThreads(it, 2) }
+        threads4Btn.setOnClickListener { selectThreads(it, 4) }
+        threads6Btn.setOnClickListener { selectThreads(it, 6) }
+
         packView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (position in packFiles.indices) {
                     val chosen = packFiles[position]
-                    // Avoid rebuilding the language spinner when Android re-fires selection for the same pack.
                     if (chosen.name == activePackName && langCodes.isNotEmpty()) return
                     activePackName = chosen.name
                     prefs.setLastPack(chosen.name)
@@ -240,6 +288,54 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun selectBeam(view: View, beam: Int) {
+        UiMotion.haptic(view)
+        prefs.setBeamMode(beam)
+        updateBeamSegments(beam)
+    }
+
+    private fun selectThreads(view: View, threads: Int) {
+        UiMotion.haptic(view)
+        prefs.setThreadCount(threads)
+        Engine.get().setThreads(threads)
+        updateThreadSegments(threads)
+    }
+
+    private fun updateBeamSegments(beam: Int) {
+        styleSegment(beamFastBtn, beam == 0)
+        styleSegment(beamBalancedBtn, beam == 4)
+        styleSegment(beamAccurateBtn, beam == 8)
+        beamHint.setText(
+            when (beam) {
+                0 -> R.string.beam_hint_fast
+                8 -> R.string.beam_hint_accurate
+                else -> R.string.beam_hint_balanced
+            }
+        )
+    }
+
+    private fun updateThreadSegments(threads: Int) {
+        styleSegment(threadsAutoBtn, threads == 0)
+        styleSegment(threads2Btn, threads == 2)
+        styleSegment(threads4Btn, threads == 4)
+        styleSegment(threads6Btn, threads == 6)
+        threadsHint.text = if (threads == 0) {
+            getString(R.string.threads_hint_auto)
+        } else {
+            getString(R.string.threads_hint_fixed, threads)
+        }
+    }
+
+    private fun styleSegment(view: TextView, selected: Boolean) {
+        view.setBackgroundResource(if (selected) R.drawable.bg_segment_active else R.drawable.bg_segment_idle)
+        view.setTextColor(getColor(if (selected) R.color.on_brand else R.color.on_surface_muted))
+    }
+
+    private fun beamLabel(beam: Int): String = when (beam) {
+        0 -> "greedy"
+        else -> "beam $beam"
     }
 
     private fun configureAmoledEdgeToEdge() {
@@ -358,7 +454,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateCompatibilityStatus(pack: File) {
-        if (live || recorder.isRecording || progress.visibility == View.VISIBLE) return
+        if (live || recorder.isRecording || progressRow.visibility == View.VISIBLE) return
         val engineReady = TinyAsr.isAvailable
         val vadReady = ModelStore.hasVad(this)
         val packVer = ModelStore.tzfVersion(pack)
@@ -408,18 +504,19 @@ class MainActivity : Activity() {
 
         val dotColor = when {
             recorder.isRecording -> getColor(R.color.accent_record)
+            transcribingFile -> getColor(R.color.brand_bright)
             live || (engineReady && vadReady && packCount > 0) -> getColor(R.color.accent_live)
             else -> getColor(R.color.accent_warn)
         }
         statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
-        updateDotPulse(recorder.isRecording || live)
+        updateDotPulse(recorder.isRecording || live || transcribingFile)
     }
 
     private fun updateDotPulse(active: Boolean) {
         if (active) {
             if (dotPulse == null) {
-                dotPulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.35f).apply {
-                    duration = 750L
+                dotPulse = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, 0.30f).apply {
+                    duration = 700L
                     repeatMode = ValueAnimator.REVERSE
                     repeatCount = ValueAnimator.INFINITE
                     start()
@@ -647,6 +744,14 @@ class MainActivity : Activity() {
         else -> "$bytes B"
     }
 
+    private fun formatDuration(ms: Long): String = when {
+        ms >= 60_000L -> {
+            val sec = ms / 1000L
+            String.format(Locale.US, "%d:%02d", sec / 60L, sec % 60L)
+        }
+        else -> String.format(Locale.US, "%.1fs", ms / 1000.0)
+    }
+
     private fun enableModels() {
         prefs.clearCrashState()
         enableView.visibility = View.GONE
@@ -670,7 +775,7 @@ class MainActivity : Activity() {
 
     private fun importUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        setBusy(true, getString(R.string.importing, uris.size))
+        setBusy(true, getString(R.string.importing, uris.size), cancellable = false)
         io.execute {
             var ok = 0
             var lastName: String? = null
@@ -728,6 +833,7 @@ class MainActivity : Activity() {
     private fun toggleRecording() {
         if (recorder.isRecording) {
             stopTimer()
+            setWaveformActive(false)
             setKeepScreenOn(false)
             val wav = recorder.stop()
             updateButtons()
@@ -747,8 +853,12 @@ class MainActivity : Activity() {
 
     private fun startRecording() {
         try {
-            recorder.start(File(cacheDir, "rec.wav"))
+            recorder.start(File(cacheDir, "rec.wav")) { level ->
+                waveform.pushLevel(level)
+            }
             setKeepScreenOn(true)
+            waveform.setAccentColor(getColor(R.color.accent_record))
+            setWaveformActive(true)
             startTimer()
             outView.text = ""
             partialView.text = ""
@@ -759,6 +869,7 @@ class MainActivity : Activity() {
         } catch (t: Throwable) {
             Log.e(TAG, "record failed", t)
             stopTimer()
+            setWaveformActive(false)
             setKeepScreenOn(false)
             fail(messageOf(t))
         }
@@ -807,14 +918,15 @@ class MainActivity : Activity() {
         metaView.text = ""
         updateWordCount()
         liveCommitted.setLength(0)
-        smoothedLevel = 0f
         live = true
         setKeepScreenOn(true)
-        levelMeter.progress = 0
-        levelMeter.visibility = View.VISIBLE
-        setBusy(true, getString(R.string.live_starting))
+        waveform.setAccentColor(getColor(R.color.accent_live))
+        setWaveformActive(true)
+        setBusy(true, getString(R.string.live_starting), cancellable = false)
         val wanted = selectedLang()
+        val liveBeam = prefs.beamMode().coerceAtMost(4)
 
+        Engine.get().setThreads(prefs.threadCount())
         Engine.get().submit(
             packPath = pack.absolutePath,
             job = { handle ->
@@ -822,13 +934,12 @@ class MainActivity : Activity() {
                 val chosenLang = resolveLang(wanted, handle.langs)
                 persistLang(pack, chosenLang, handle.langs)
                 TinyAsr.nativePinFast()
-                val session = TinyAsr.nativeSessionNew(handle.models, chosenLang, 0)
+                val session = TinyAsr.nativeSessionNew(handle.models, chosenLang, liveBeam)
                 if (session == 0L) {
                     live = false
                     val reason = TinyAsr.lastErrorOrNull() ?: getString(R.string.err_session)
                     throw IllegalStateException(reason)
                 }
-                // Guard against Stop tapped while the model/session was still loading.
                 if (!live) {
                     TinyAsr.nativeSessionFree(session)
                     liveSession = 0L
@@ -856,8 +967,8 @@ class MainActivity : Activity() {
                     liveSession = 0L
                     postUi {
                         stopTimer()
+                        setWaveformActive(false)
                         setKeepScreenOn(false)
-                        levelMeter.visibility = View.GONE
                         fail(error)
                     }
                 }
@@ -870,22 +981,12 @@ class MainActivity : Activity() {
         val session = liveSession
         if (!live || session == 0L) return
 
-        // Smooth rise/decay so the live bar glides cleanly on 120 Hz OLED panels.
-        smoothedLevel = if (level > smoothedLevel) {
-            smoothedLevel * 0.30f + level * 0.70f
-        } else {
-            smoothedLevel * 0.55f + level * 0.45f
-        }
-        val meterValue = (smoothedLevel * 100f).toInt().coerceIn(0, 100)
-        postUi {
-            if (live) levelMeter.progress = meterValue
-        }
+        waveform.pushLevel(level)
 
-        if (liveQueued.get() > 8) return
+        if (liveQueued.get() > 6) return
         liveQueued.incrementAndGet()
         val samples = Engine.pcm16ToFloat(pcm, length)
 
-        // Pass packPath = null to reuse the already-loaded resident model safely.
         Engine.get().submit(
             packPath = null,
             job = {
@@ -907,14 +1008,14 @@ class MainActivity : Activity() {
 
     private fun stopLive(updateUi: Boolean) {
         val session = liveSession
+        val beam = prefs.beamMode().coerceAtMost(4)
         live = false
         liveSession = 0L
         mic.stop()
         if (updateUi) {
             stopTimer()
+            setWaveformActive(false)
             setKeepScreenOn(false)
-            levelMeter.visibility = View.GONE
-            levelMeter.progress = 0
         }
 
         if (session != 0L) {
@@ -935,14 +1036,20 @@ class MainActivity : Activity() {
                     if (updateUi) {
                         postUi {
                             partialView.text = ""
-                            onResult(liveCommitted.toString().trim(), getString(R.string.meta_live))
+                            onResult(
+                                liveCommitted.toString().trim(),
+                                getString(R.string.meta_live, beamLabel(beam))
+                            )
                         }
                     }
                 }
             )
         } else if (updateUi) {
             partialView.text = ""
-            onResult(liveCommitted.toString().trim(), getString(R.string.meta_live))
+            onResult(
+                liveCommitted.toString().trim(),
+                getString(R.string.meta_live, beamLabel(beam))
+            )
         }
         if (updateUi) {
             updateButtons()
@@ -1027,31 +1134,75 @@ class MainActivity : Activity() {
             return
         }
         val wanted = selectedLang()
-        setBusy(true, getString(R.string.loading_pack, pack.name))
-        Engine.get().submit(
+        val beam = prefs.beamMode()
+        val threads = prefs.threadCount()
+        val engine = Engine.get()
+        engine.cancelFileFlag.set(false)
+        engine.setThreads(threads)
+        transcribingFile = true
+        setKeepScreenOn(true)
+        setBusy(true, getString(R.string.loading_pack, pack.name), cancellable = true)
+
+        engine.submit(
             packPath = pack.absolutePath,
             job = { handle ->
                 val chosenLang = resolveLang(wanted, handle.langs)
                 persistLang(pack, chosenLang, handle.langs)
-                postUi { setBusy(true, getString(R.string.transcribing)) }
+                postUi {
+                    if (transcribingFile) {
+                        statusView.setText(R.string.transcribing)
+                    }
+                }
                 prefs.markInflight("transcribe ${audio.name}")
                 try {
-                    val result = Transcriber.transcribe(handle.models, audio, chosenLang) { pct ->
-                        postUi {
-                            if (progress.visibility == View.VISIBLE) {
-                                progress.isIndeterminate = false
-                                progress.max = 100
-                                progress.progress = pct
-                                statusView.text = getString(R.string.transcribing_pct, pct)
+                    val result = Transcriber.transcribe(
+                        models = handle.models,
+                        audio = audio,
+                        lang = chosenLang,
+                        beam = beam,
+                        isCancelled = { engine.cancelFileFlag.get() },
+                        onProgress = { pct, partialText ->
+                            postUi {
+                                if (transcribingFile && progressRow.visibility == View.VISIBLE) {
+                                    progress.isIndeterminate = false
+                                    progress.max = 100
+                                    progress.progress = pct
+                                    statusView.text = getString(R.string.transcribing_pct, pct)
+                                    if (partialText.isNotEmpty()) {
+                                        outView.text = partialText
+                                        updateWordCount()
+                                    }
+                                }
                             }
                         }
-                    }
+                    )
                     val shown = result.detectedLang?.takeIf { it.isNotEmpty() } ?: chosenLang
-                    postUi {
-                        onResult(
-                            result.text,
-                            getString(R.string.meta_file, shown, result.decodeMs, result.runMs)
+                    val rtf = result.realTimeFactor
+                    val meta = if (rtf > 0.05f) {
+                        getString(
+                            R.string.meta_file_fast,
+                            shown,
+                            formatDuration(result.audioMs),
+                            rtf,
+                            result.totalMs,
+                            beamLabel(result.beam)
                         )
+                    } else {
+                        getString(
+                            R.string.meta_file,
+                            shown,
+                            result.decodeMs,
+                            result.runMs,
+                            beamLabel(result.beam)
+                        )
+                    }
+                    postUi { onResult(result.text, meta) }
+                } catch (_: CancellationException) {
+                    postUi {
+                        transcribingFile = false
+                        setKeepScreenOn(false)
+                        setBusy(false, getString(R.string.cancelled))
+                        toast(R.string.cancelled)
                     }
                 } finally {
                     prefs.clearInflight()
@@ -1060,6 +1211,8 @@ class MainActivity : Activity() {
             },
             callback = { error ->
                 postUi {
+                    transcribingFile = false
+                    setKeepScreenOn(false)
                     if (error != null) {
                         ModelStore.log(this, "transcribe failed: $error")
                         fail(error)
@@ -1079,6 +1232,8 @@ class MainActivity : Activity() {
     }
 
     private fun onResult(text: String?, meta: String) {
+        transcribingFile = false
+        setKeepScreenOn(false)
         val empty = text.isNullOrBlank()
         outView.text = if (empty) getString(R.string.empty_state) else text
         partialView.text = ""
@@ -1108,7 +1263,7 @@ class MainActivity : Activity() {
             return
         }
 
-        setBusy(true, getString(R.string.copying_audio))
+        setBusy(true, getString(R.string.copying_audio), cancellable = false)
         io.execute {
             try {
                 val audio = copyToCache(uri, "shared.dat")
@@ -1130,7 +1285,7 @@ class MainActivity : Activity() {
         when (requestCode) {
             REQ_PICK -> {
                 val uri = data.data ?: return
-                setBusy(true, getString(R.string.copying_audio))
+                setBusy(true, getString(R.string.copying_audio), cancellable = false)
                 io.execute {
                     try {
                         val local = copyToCache(uri, "input.dat")
@@ -1275,17 +1430,22 @@ class MainActivity : Activity() {
         val local = File(cacheDir, name)
         val input = contentResolver.openInputStream(uri)
             ?: throw IOException("Cannot open $uri")
-        input.use { src ->
-            FileOutputStream(local).use { dst ->
-                val buf = ByteArray(1 shl 16)
-                while (true) {
-                    val n = src.read(buf)
-                    if (n <= 0) break
-                    dst.write(buf, 0, n)
+        try {
+            input.use { src ->
+                FileOutputStream(local).use { dst ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = src.read(buf)
+                        if (n <= 0) break
+                        dst.write(buf, 0, n)
+                    }
                 }
             }
+            return local
+        } catch (t: Throwable) {
+            cleanupCacheAudio(local)
+            throw t
         }
-        return local
     }
 
     private fun messageOf(t: Throwable): String =
@@ -1304,6 +1464,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setWaveformActive(active: Boolean) {
+        waveform.visibility = if (active) View.VISIBLE else View.GONE
+        waveform.setActive(active)
+    }
+
     private fun setKeepScreenOn(on: Boolean) {
         try {
             if (on) {
@@ -1313,14 +1478,6 @@ class MainActivity : Activity() {
             }
         } catch (_: Throwable) {
             // Ignore window state quirks.
-        }
-    }
-
-    private fun haptic(view: View) {
-        try {
-            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        } catch (_: Throwable) {
-            // Ignore haptic quirks.
         }
     }
 
@@ -1337,12 +1494,15 @@ class MainActivity : Activity() {
         timerBadge.visibility = View.GONE
     }
 
-    private fun setBusy(isBusy: Boolean, status: String?) {
+    private fun setBusy(isBusy: Boolean, status: String?, cancellable: Boolean = false) {
         if (isBusy) {
             progress.isIndeterminate = true
-            progress.visibility = View.VISIBLE
+            progressRow.visibility = View.VISIBLE
+            cancelBtn.visibility = if (cancellable) View.VISIBLE else View.GONE
+            cancelBtn.isEnabled = cancellable
         } else {
-            progress.visibility = View.GONE
+            progressRow.visibility = View.GONE
+            cancelBtn.visibility = View.GONE
             progress.isIndeterminate = true
         }
         importView.isEnabled = !isBusy
@@ -1367,21 +1527,22 @@ class MainActivity : Activity() {
         val lidReady = ModelStore.hasLid(this)
         val parReady = ModelStore.hasPar(this)
         val isRecording = recorder.isRecording
+        val busy = progressRow.visibility == View.VISIBLE
         val canStart = engineReady && !prefs.safeMode() && packFiles.isNotEmpty() &&
-            vadReady && !isRecording && !live
+            vadReady && !isRecording && !live && !busy
 
-        pickView.isEnabled = canStart && progress.visibility != View.VISIBLE
+        pickView.isEnabled = canStart
 
         recView.isEnabled = canStart || isRecording
         recView.setText(if (isRecording) R.string.stop_recording else R.string.record)
         recView.setBackgroundResource(
-            if (isRecording) R.drawable.bg_btn_danger else R.drawable.bg_btn_secondary
+            if (isRecording) R.drawable.bg_btn_danger else R.drawable.bg_tile_rec
         )
 
         liveView.isEnabled = live || canStart
         liveView.setText(if (live) R.string.stop_live else R.string.live)
         liveView.setBackgroundResource(
-            if (live) R.drawable.bg_btn_live_active else R.drawable.bg_btn_secondary
+            if (live) R.drawable.bg_btn_live_active else R.drawable.bg_tile_live
         )
 
         enableView.visibility = if (prefs.safeMode()) View.VISIBLE else View.GONE
@@ -1389,8 +1550,10 @@ class MainActivity : Activity() {
     }
 
     private fun fail(message: String) {
+        transcribingFile = false
         if (!live && !recorder.isRecording) {
             stopTimer()
+            setWaveformActive(false)
             setKeepScreenOn(false)
         }
         setBusy(false, getString(R.string.error_prefix, message))
@@ -1405,6 +1568,7 @@ class MainActivity : Activity() {
         super.onDestroy()
         stopTimer()
         dotPulse?.cancel()
+        setWaveformActive(false)
         setKeepScreenOn(false)
         if (recorder.isRecording) recorder.stop()
         if (live) stopLive(updateUi = false)

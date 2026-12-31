@@ -17,7 +17,7 @@ set_target_properties(tinyasr PROPERTIES IMPORTED_LOCATION ${TINYASR_LIB})
 
 add_library(tinyasr_jni SHARED tinyasr_jni.c)
 target_include_directories(tinyasr_jni PRIVATE ${TINYASR_PREBUILT})
-target_compile_options(tinyasr_jni PRIVATE -Wall -Wextra -O2)
+target_compile_options(tinyasr_jni PRIVATE -Wall -Wextra -O3 -fvisibility=hidden)
 target_link_libraries(tinyasr_jni PRIVATE tinyasr log dl m)
 target_link_options(tinyasr_jni PRIVATE
   -Wl,-z,max-page-size=16384

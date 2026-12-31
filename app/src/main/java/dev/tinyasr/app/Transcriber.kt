@@ -3,16 +3,27 @@ package dev.tinyasr.app
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
 
 /**
- * Whole-file transcription: decodes any platform-supported audio container to
- * 16 kHz mono float PCM, then runs the engine's full-context pass piece by piece.
+ * Streaming whole-file transcription engine:
+ *
+ * Decodes WAV (8/16/24/32-bit PCM & 32-bit float) and any platform-supported
+ * container (`m4a`, `mp3`, `ogg`, `flac`, `opus`, etc.) incrementally in small
+ * fixed-size chunks straight into `TinyAsr.nativeFilePush()`.
+ *
+ * Peak Java heap stays under ~2 MB even for 30-minute stereo recordings,
+ * preventing OutOfMemoryError crashes, GC freezes, and device hangs while
+ * overlapping decode + neural inference for faster time-to-first-text.
  *
  * Must be called on the engine thread with a resident model pack.
  */
@@ -21,35 +32,39 @@ object Transcriber {
     private const val TAG = "tinyasr"
     private const val RATE = 16000
     private const val MAX_SECONDS = 30 * 60
-    private const val MAX_IDLE_LOOPS = 400
+    private const val MAX_SAMPLES = MAX_SECONDS.toLong() * RATE
+    private const val MAX_IDLE_LOOPS = 500
+    private const val PUSH_BLOCK = RATE * 4 // 4 s blocks keep native buffers tiny & UI progress crisp
 
     data class Result(
         val text: String,
         val detectedLang: String?,
+        val audioMs: Long,
         val decodeMs: Long,
-        val runMs: Long
-    )
+        val runMs: Long,
+        val beam: Int
+    ) {
+        val totalMs: Long get() = decodeMs + runMs
+        val realTimeFactor: Float
+            get() = if (totalMs > 0L && audioMs > 0L) audioMs.toFloat() / totalMs.toFloat() else 0f
+    }
 
     @Throws(Exception::class)
     fun transcribe(
         models: Long,
         audio: File,
         lang: String,
-        onProgress: ((Int) -> Unit)? = null
+        beam: Int = Prefs.DEFAULT_BEAM,
+        isCancelled: () -> Boolean = { false },
+        onProgress: ((pct: Int, partialText: String) -> Unit)? = null
     ): Result {
-        val t0 = System.currentTimeMillis()
-        val pcm = decode(audio)
-        val t1 = System.currentTimeMillis()
-        if (pcm.isEmpty()) {
-            throw IllegalStateException("Could not decode ${audio.name}")
-        }
-        if (pcm.size.toLong() > MAX_SECONDS.toLong() * RATE) {
-            throw IllegalStateException("Audio is longer than 30 minutes — split it first")
+        if (!audio.isFile || audio.length() == 0L) {
+            throw IllegalStateException("Audio file is empty or unreadable")
         }
 
         TinyAsr.nativePinFast()
 
-        val fh = TinyAsr.nativeFileNew(models, lang, 0)
+        val fh = TinyAsr.nativeFileNew(models, lang, beam)
         if (fh == 0L) {
             val reason = TinyAsr.lastErrorOrNull() ?: "The engine rejected language '$lang'"
             throw IllegalStateException(reason)
@@ -57,42 +72,125 @@ object Transcriber {
 
         val sb = StringBuilder()
         var lastPct = -1
-        fun reportProgress(fallbackFraction: Float) {
+        var lastEmitMs = 0L
+        var lastEmittedLen = 0
+        var decodeNanos = 0L
+        var pushNanos = 0L
+        var totalSamples = 0L
+        var estimatedDurationMs = 0L
+        var sawAnySample = false
+
+        val pushBuf = FloatArray(PUSH_BLOCK)
+        var pushFill = 0
+
+        fun drainChunks() {
+            while (true) {
+                val chunk = TinyAsr.nativeFileNext(fh) ?: break
+                appendChunk(sb, chunk)
+            }
+        }
+
+        fun emitProgress(force: Boolean = false) {
             val cb = onProgress ?: return
             val nativePct = try {
                 TinyAsr.nativeFileProgress(fh)
             } catch (_: Throwable) {
                 -1f
             }
-            val frac = if (nativePct in 0f..1f) nativePct else fallbackFraction
-            val pct = (frac * 100f).toInt().coerceIn(0, 100)
-            if (pct != lastPct) {
+            val frac = when {
+                nativePct in 0f..1f -> nativePct
+                estimatedDurationMs > 0L ->
+                    ((totalSamples * 1000.0) / RATE / estimatedDurationMs).toFloat().coerceIn(0f, 0.99f)
+                else -> -1f
+            }
+            val pct = if (frac >= 0f) (frac * 100f).toInt().coerceIn(0, 100) else -1
+            val now = SystemClock.elapsedRealtime()
+            val textChanged = sb.length != lastEmittedLen
+            if (force || pct != lastPct || (textChanged && now - lastEmitMs > 180L)) {
                 lastPct = pct
-                cb(pct)
+                lastEmitMs = now
+                lastEmittedLen = sb.length
+                cb(pct.coerceAtLeast(0), sb.toString())
+            }
+        }
+
+        fun flushPushBuffer() {
+            if (pushFill <= 0) return
+            if (isCancelled()) throw CancellationException("Transcription cancelled")
+            val tPush0 = System.nanoTime()
+            TinyAsr.nativeFilePush(fh, pushBuf, 0, pushFill)
+            drainChunks()
+            pushNanos += System.nanoTime() - tPush0
+            pushFill = 0
+            emitProgress()
+        }
+
+        fun acceptSamples(samples: FloatArray, count: Int) {
+            if (count <= 0) return
+            sawAnySample = true
+            totalSamples += count
+            if (totalSamples > MAX_SAMPLES) {
+                throw IllegalStateException("Audio is longer than 30 minutes — split it first")
+            }
+            var off = 0
+            while (off < count) {
+                val take = minOf(PUSH_BLOCK - pushFill, count - off)
+                System.arraycopy(samples, off, pushBuf, pushFill, take)
+                pushFill += take
+                off += take
+                if (pushFill == PUSH_BLOCK) {
+                    flushPushBuffer()
+                }
             }
         }
 
         return try {
-            val step = RATE * 10 // 10-second chunks keep native memory bounded
-            var offset = 0
-            while (offset < pcm.size) {
-                val count = minOf(step, pcm.size - offset)
-                TinyAsr.nativeFilePush(fh, pcm, offset, count)
-                offset += count
-                while (true) {
-                    val chunk = TinyAsr.nativeFileNext(fh) ?: break
-                    appendChunk(sb, chunk)
+            val isRiff = hasRiffHeader(audio)
+            val usedWav = if (isRiff) {
+                streamWav(
+                    audio = audio,
+                    isCancelled = isCancelled,
+                    onDuration = { estimatedDurationMs = it },
+                    onDecodeNanos = { decodeNanos += it },
+                    onSamples = ::acceptSamples
+                )
+            } else {
+                false
+            }
+            if (!usedWav) {
+                // Reset counters if a quirky RIFF container fell back to MediaCodec.
+                if (sawAnySample) {
+                    throw IllegalStateException("Malformed WAV container in ${audio.name}")
                 }
-                reportProgress(offset.toFloat() / pcm.size.toFloat())
+                streamWithPlatform(
+                    audio = audio,
+                    isCancelled = isCancelled,
+                    onDuration = { estimatedDurationMs = it },
+                    onDecodeNanos = { decodeNanos += it },
+                    onSamples = ::acceptSamples
+                )
             }
+
+            if (totalSamples == 0L) {
+                throw IllegalStateException("Could not decode ${audio.name}")
+            }
+
+            flushPushBuffer()
+            if (isCancelled()) throw CancellationException("Transcription cancelled")
+
+            val tFinish0 = System.nanoTime()
             TinyAsr.nativeFileFinish(fh)
-            while (true) {
-                val chunk = TinyAsr.nativeFileNext(fh) ?: break
-                appendChunk(sb, chunk)
-            }
-            reportProgress(1f)
+            drainChunks()
+            pushNanos += System.nanoTime() - tFinish0
+
+            lastPct = 100
+            onProgress?.invoke(100, sb.toString())
+
             val detected = TinyAsr.nativeFileLang(fh)
-            Result(sb.toString(), detected, t1 - t0, System.currentTimeMillis() - t1)
+            val audioMs = (totalSamples * 1000L) / RATE
+            val decodeMs = decodeNanos / 1_000_000L
+            val runMs = pushNanos / 1_000_000L
+            Result(sb.toString(), detected, audioMs, decodeMs, runMs, beam)
         } finally {
             TinyAsr.nativeFileFree(fh)
         }
@@ -115,92 +213,177 @@ object Transcriber {
         }
     }
 
-    @Throws(Exception::class)
-    fun decode(audio: File): FloatArray {
-        val head = ByteArray(12)
+    private fun hasRiffHeader(audio: File): Boolean = try {
         FileInputStream(audio).use { input ->
+            val head = ByteArray(12)
             val n = input.read(head)
-            if (n >= 4 &&
+            n >= 12 &&
                 head[0] == 'R'.code.toByte() &&
                 head[1] == 'I'.code.toByte() &&
                 head[2] == 'F'.code.toByte() &&
-                head[3] == 'F'.code.toByte()
-            ) {
-                return readWav(audio)
-            }
+                head[3] == 'F'.code.toByte() &&
+                head[8] == 'W'.code.toByte() &&
+                head[9] == 'A'.code.toByte() &&
+                head[10] == 'V'.code.toByte() &&
+                head[11] == 'E'.code.toByte()
         }
-        return decodeWithPlatform(audio)
+    } catch (_: Throwable) {
+        false
     }
 
-    @Throws(Exception::class)
-    private fun readWav(audio: File): FloatArray {
-        FileInputStream(audio).use { input ->
-            val size = minOf(audio.length(), (1 shl 30).toLong()).toInt()
-            val all = ByteArray(size)
-            var off = 0
-            while (off < all.size) {
-                val n = input.read(all, off, all.size - off)
-                if (n < 0) break
-                off += n
-            }
-            var p = 12
-            var dataOff = -1
-            var dataLen = 0
-            var channels = 1
-            var bits = 16
-            var rate = RATE
-            var isFloat = false
+    /**
+     * Streams uncompressed PCM/float WAV directly from disk without buffering
+     * the whole file into heap. Supports 8, 16, 24, and 32-bit integer PCM plus
+     * 32-bit IEEE float, any channel count, and any sample rate.
+     */
+    private fun streamWav(
+        audio: File,
+        isCancelled: () -> Boolean,
+        onDuration: (Long) -> Unit,
+        onDecodeNanos: (Long) -> Unit,
+        onSamples: (FloatArray, Int) -> Unit
+    ): Boolean {
+        val t0 = System.nanoTime()
+        BufferedInputStream(FileInputStream(audio), 64 * 1024).use { input ->
+            val riffHead = ByteArray(12)
+            if (!readFully(input, riffHead, 12)) return false
 
-            while (p + 8 <= off) {
-                val id = fourcc(all, p)
-                val chunk = le32(all, p + 4)
-                if (chunk < 0) break
+            var channels = 0
+            var bits = 0
+            var rate = 0
+            var isFloat = false
+            var dataBytes = -1L
+            val chunkHead = ByteArray(8)
+            var foundData = false
+
+            while (readFully(input, chunkHead, 8)) {
+                val id = fourcc(chunkHead, 0)
+                val sizeUnsigned = le32u(chunkHead, 4)
                 if (id == fourcc("fmt ")) {
-                    if (p + 24 > off) return decodeWithPlatform(audio)
-                    val fmt = le16(all, p + 8)
-                    channels = le16(all, p + 10)
-                    rate = le32(all, p + 12)
-                    bits = le16(all, p + 22)
+                    if (sizeUnsigned < 16L || sizeUnsigned > 1024L * 1024L) return false
+                    val fmtBuf = ByteArray(sizeUnsigned.toInt())
+                    if (!readFully(input, fmtBuf, fmtBuf.size)) return false
+                    val fmt = le16(fmtBuf, 0)
+                    channels = le16(fmtBuf, 2)
+                    rate = le32(fmtBuf, 4)
+                    bits = le16(fmtBuf, 14)
                     isFloat = fmt == 3
-                    if (!isFloat && fmt != 1) {
-                        return decodeWithPlatform(audio) // compressed WAV
+                    if (fmt == 0xFFFE && fmtBuf.size >= 26) {
+                        // WAVE_FORMAT_EXTENSIBLE: check first 2 bytes of SubFormat GUID (1=PCM, 3=float).
+                        val subFmt = le16(fmtBuf, 24)
+                        isFloat = subFmt == 3
+                        if (subFmt != 1 && subFmt != 3) return false
+                    } else if (!isFloat && fmt != 1) {
+                        return false // compressed WAV -> fall back to MediaCodec
                     }
+                    if ((sizeUnsigned and 1L) != 0L) skipQuietly(input, 1L)
                 } else if (id == fourcc("data")) {
-                    dataOff = p + 8
-                    dataLen = minOf(chunk, off - dataOff)
+                    dataBytes = sizeUnsigned
+                    foundData = true
+                    break
+                } else {
+                    val toSkip = sizeUnsigned + (sizeUnsigned and 1L)
+                    if (!skipQuietly(input, toSkip)) return false
                 }
-                val next = p.toLong() + 8L + chunk.toLong() + (chunk and 1).toLong()
-                if (next <= p || next > off) break
-                p = next.toInt()
             }
 
             val bytesPerSample = bits / 8
             val bytesPerFrame = bytesPerSample * channels
-            if (dataOff < 0 || channels < 1 || bytesPerSample < 1 || bytesPerFrame < 1 || dataLen < bytesPerFrame) {
-                return decodeWithPlatform(audio)
+            if (!foundData || channels < 1 || rate <= 0 || bytesPerFrame < 1 ||
+                (bits != 8 && bits != 16 && bits != 24 && bits != 32)
+            ) {
+                return false
             }
 
-            val frames = dataLen / bytesPerFrame
-            val mono = FloatArray(frames)
-            val bb = ByteBuffer.wrap(all, dataOff, frames * bytesPerFrame).order(ByteOrder.LITTLE_ENDIAN)
-            for (i in 0 until frames) {
-                var sum = 0f
-                for (c in 0 until channels) {
-                    sum += when (bits) {
-                        16 -> bb.short / 32768f
-                        32 -> if (isFloat) bb.float else bb.int / 2147483648f
-                        8 -> ((bb.get().toInt() and 0xff) - 128) / 128f
-                        else -> return decodeWithPlatform(audio)
-                    }
+            val estTotal = if (dataBytes > 0L) dataBytes else (audio.length() - 44L).coerceAtLeast(0L)
+            onDuration(((estTotal / bytesPerFrame) * 1000L) / rate)
+
+            val resampler = StreamingResampler(rate, RATE)
+            val framesPerRead = 4096
+            val rawBuf = ByteArray(framesPerRead * bytesPerFrame)
+            var monoBuf = FloatArray(framesPerRead)
+            var remaining = if (dataBytes in 1L..0x7ffffff0L) dataBytes else Long.MAX_VALUE
+            var carry = 0
+            onDecodeNanos(System.nanoTime() - t0)
+
+            while (remaining > 0L) {
+                if (isCancelled()) throw CancellationException("Transcription cancelled")
+                val td0 = System.nanoTime()
+                val want = minOf(rawBuf.size - carry, remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                val n = input.read(rawBuf, carry, want)
+                if (n <= 0) break
+                remaining -= n
+                val avail = carry + n
+                val frames = avail / bytesPerFrame
+                val usedBytes = frames * bytesPerFrame
+                carry = avail - usedBytes
+                if (frames == 0) {
+                    onDecodeNanos(System.nanoTime() - td0)
+                    continue
                 }
-                mono[i] = sum / channels
+                if (monoBuf.size < frames) monoBuf = FloatArray(frames)
+
+                var p = 0
+                val invCh = 1f / channels
+                for (i in 0 until frames) {
+                    var sum = 0f
+                    for (c in 0 until channels) {
+                        val s = when (bits) {
+                            16 -> {
+                                val lo = rawBuf[p].toInt() and 0xff
+                                val hi = rawBuf[p + 1].toInt()
+                                p += 2
+                                ((hi shl 8) or lo).toShort() / 32768f
+                            }
+                            24 -> {
+                                val b0 = rawBuf[p].toInt() and 0xff
+                                val b1 = rawBuf[p + 1].toInt() and 0xff
+                                val b2 = rawBuf[p + 2].toInt()
+                                p += 3
+                                ((b2 shl 16) or (b1 shl 8) or b0) / 8388608f
+                            }
+                            32 -> {
+                                val v = le32(rawBuf, p)
+                                p += 4
+                                if (isFloat) java.lang.Float.intBitsToFloat(v) else v / 2147483648f
+                            }
+                            else -> {
+                                val v = rawBuf[p].toInt() and 0xff
+                                p += 1
+                                (v - 128) / 128f
+                            }
+                        }
+                        sum += s
+                    }
+                    monoBuf[i] = sum * invCh
+                }
+
+                if (carry > 0) {
+                    System.arraycopy(rawBuf, usedBytes, rawBuf, 0, carry)
+                }
+                val out = resampler.process(monoBuf, frames)
+                onDecodeNanos(System.nanoTime() - td0)
+                if (out.second > 0) {
+                    onSamples(out.first, out.second)
+                }
             }
-            return resampleLinear(mono, rate, RATE)
+            return true
         }
     }
 
+    /**
+     * Streams encoded audio (`m4a`, `mp3`, `ogg`, `flac`, `opus`, etc.) through
+     * `MediaExtractor` + `MediaCodec` directly into the resampler & native engine
+     * without allocating a growing PCM buffer.
+     */
     @Throws(Exception::class)
-    private fun decodeWithPlatform(audio: File): FloatArray {
+    private fun streamWithPlatform(
+        audio: File,
+        isCancelled: () -> Boolean,
+        onDuration: (Long) -> Unit,
+        onDecodeNanos: (Long) -> Unit,
+        onSamples: (FloatArray, Int) -> Unit
+    ) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(audio.absolutePath)
@@ -208,7 +391,7 @@ object Transcriber {
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
                 val f = extractor.getTrackFormat(i)
-                val mime = f.getString(MediaFormat.KEY_MIME)
+                val mime = mimeOf(f)
                 if (mime != null && mime.startsWith("audio/")) {
                     track = i
                     format = f
@@ -218,8 +401,14 @@ object Transcriber {
             if (track < 0 || format == null) {
                 throw IllegalStateException("No audio track in ${audio.name}")
             }
-            val mime = format.getString(MediaFormat.KEY_MIME)
+            val mime = mimeOf(format)
                 ?: throw IllegalStateException("Missing audio MIME type in ${audio.name}")
+            val durationUs = try {
+                format.getLong(MediaFormat.KEY_DURATION)
+            } catch (_: Throwable) {
+                0L
+            }
+            if (durationUs > 0L) onDuration(durationUs / 1000L)
             extractor.selectTrack(track)
 
             val codec = MediaCodec.createDecoderByType(mime)
@@ -231,17 +420,26 @@ object Transcriber {
                 }
                 codec.start()
 
-                val sink = ByteArraySink()
                 val info = MediaCodec.BufferInfo()
                 var currentFormat: MediaFormat = format
+                var resampler = StreamingResampler(sampleRate(currentFormat), RATE)
+                var scratchBytes = ByteArray(16 * 1024)
+                var monoBuf = FloatArray(4096)
                 var inputDone = false
                 var outputDone = false
                 var idleLoops = 0
 
                 while (!outputDone && idleLoops < MAX_IDLE_LOOPS) {
+                    if (isCancelled()) throw CancellationException("Transcription cancelled")
+                    val td0 = System.nanoTime()
                     var progressed = false
+
                     if (!inputDone) {
-                        val inIndex = codec.dequeueInputBuffer(10_000)
+                        val inIndex = try {
+                            codec.dequeueInputBuffer(10_000)
+                        } catch (e: MediaCodec.CodecException) {
+                            throw IllegalStateException("Audio decoder error: ${e.message}")
+                        }
                         if (inIndex >= 0) {
                             progressed = true
                             val buf = codec.getInputBuffer(inIndex)
@@ -259,13 +457,45 @@ object Transcriber {
                         }
                     }
 
-                    val outIndex = codec.dequeueOutputBuffer(info, 10_000)
+                    val outIndex = try {
+                        codec.dequeueOutputBuffer(info, 10_000)
+                    } catch (e: MediaCodec.CodecException) {
+                        throw IllegalStateException("Audio decoder error: ${e.message}")
+                    }
+
+                    var outChunk: Pair<FloatArray, Int>? = null
                     when {
                         outIndex >= 0 -> {
                             progressed = true
-                            val out = codec.getOutputBuffer(outIndex)
-                            if (out != null && info.size > 0) {
-                                sink.write(out, info.offset, info.size)
+                            val outBuf = codec.getOutputBuffer(outIndex)
+                            if (outBuf != null && info.size > 0) {
+                                if (scratchBytes.size < info.size) {
+                                    scratchBytes = ByteArray(info.size)
+                                }
+                                val saved = outBuf.position()
+                                outBuf.position(info.offset)
+                                outBuf.get(scratchBytes, 0, info.size)
+                                outBuf.position(saved)
+
+                                val isFloat = mimeOf(currentFormat)?.contains("float") == true
+                                val channels = channelCount(currentFormat)
+                                val sampleBytes = if (isFloat) 4 else 2
+                                val frameBytes = sampleBytes * channels
+                                val frames = info.size / frameBytes
+                                if (frames > 0) {
+                                    if (monoBuf.size < frames) monoBuf = FloatArray(frames)
+                                    val bb = ByteBuffer.wrap(scratchBytes, 0, frames * frameBytes)
+                                        .order(ByteOrder.LITTLE_ENDIAN)
+                                    val invCh = 1f / channels
+                                    for (i in 0 until frames) {
+                                        var sum = 0f
+                                        for (c in 0 until channels) {
+                                            sum += if (isFloat) bb.float else bb.short / 32768f
+                                        }
+                                        monoBuf[i] = sum * invCh
+                                    }
+                                    outChunk = resampler.process(monoBuf, frames)
+                                }
                             }
                             codec.releaseOutputBuffer(outIndex, false)
                             if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -274,24 +504,84 @@ object Transcriber {
                         }
                         outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             progressed = true
-                            codec.outputFormat?.let { currentFormat = it }
+                            codec.outputFormat?.let {
+                                currentFormat = it
+                                resampler = StreamingResampler(sampleRate(it), RATE)
+                            }
                         }
                     }
 
+                    onDecodeNanos(System.nanoTime() - td0)
+                    if (outChunk != null && outChunk.second > 0) {
+                        onSamples(outChunk.first, outChunk.second)
+                    }
                     idleLoops = if (progressed) 0 else idleLoops + 1
                 }
-                return resamplePcm(sink.bytes, sink.length, currentFormat)
             } finally {
-                try {
-                    codec.stop()
-                } catch (_: Exception) {
-                    // ignore
-                }
-                codec.release()
+                try { codec.stop() } catch (_: Exception) {}
+                try { codec.release() } catch (_: Exception) {}
             }
         } finally {
-            extractor.release()
+            try { extractor.release() } catch (_: Exception) {}
         }
+    }
+
+    /** Stateful streaming linear resampler for constant-memory chunked audio decoding. */
+    private class StreamingResampler(fromRate: Int, toRate: Int) {
+        private val passthrough = fromRate <= 0 || fromRate == toRate
+        private val step = if (passthrough) 1.0 else fromRate.toDouble() / toRate.toDouble()
+        private var pos = 0.0
+        private var prevSample = 0f
+        private var hasPrev = false
+        private var outBuf = FloatArray(4096)
+
+        fun process(input: FloatArray, count: Int): Pair<FloatArray, Int> {
+            if (count <= 0) return outBuf to 0
+            if (passthrough) return input to count
+
+            val maxOut = ((count.toDouble() + 2.0) / step).toInt() + 4
+            if (outBuf.size < maxOut) outBuf = FloatArray(maxOut)
+
+            var outIdx = 0
+            val startOffset = if (hasPrev) -1.0 else 0.0
+            while (pos < count - 1) {
+                val i0 = Math.floor(pos).toInt()
+                val frac = (pos - i0).toFloat()
+                val s0 = if (i0 < 0) prevSample else input[i0]
+                val s1 = input[(i0 + 1).coerceIn(0, count - 1)]
+                outBuf[outIdx++] = s0 + (s1 - s0) * frac
+                pos += step
+                if (pos < startOffset) pos = startOffset
+            }
+            pos -= count
+            prevSample = input[count - 1]
+            hasPrev = true
+            return outBuf to outIdx
+        }
+    }
+
+    private fun readFully(input: InputStream, buf: ByteArray, len: Int): Boolean {
+        var off = 0
+        while (off < len) {
+            val n = input.read(buf, off, len - off)
+            if (n <= 0) return false
+            off += n
+        }
+        return true
+    }
+
+    private fun skipQuietly(input: InputStream, bytes: Long): Boolean {
+        var left = bytes
+        while (left > 0L) {
+            val s = input.skip(left)
+            if (s > 0L) {
+                left -= s
+            } else {
+                if (input.read() < 0) return false
+                left--
+            }
+        }
+        return true
     }
 
     private fun sampleRate(format: MediaFormat): Int = try {
@@ -310,40 +600,6 @@ object Transcriber {
         maxOf(1, format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
     } catch (_: Exception) {
         1
-    }
-
-    private fun resamplePcm(bytes: ByteArray, length: Int, format: MediaFormat): FloatArray {
-        val isFloat = mimeOf(format)?.contains("float") == true
-        val channels = channelCount(format)
-        val sampleBytes = if (isFloat) 4 else 2
-        val frameBytes = sampleBytes * channels
-        if (length < frameBytes) return FloatArray(0)
-
-        val frames = length / frameBytes
-        val mono = FloatArray(frames)
-        val bb = ByteBuffer.wrap(bytes, 0, frames * frameBytes).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until frames) {
-            var sum = 0f
-            for (c in 0 until channels) {
-                sum += if (isFloat) bb.float else bb.short / 32768f
-            }
-            mono[i] = sum / channels
-        }
-        return resampleLinear(mono, sampleRate(format), RATE)
-    }
-
-    private fun resampleLinear(input: FloatArray, from: Int, to: Int): FloatArray {
-        if (from == to || from <= 0 || input.isEmpty()) return input
-        val outLen = (input.size.toLong() * to / from).toInt()
-        val out = FloatArray(outLen)
-        for (i in 0 until outLen) {
-            val pos = i.toDouble() * from / to
-            val i0 = pos.toInt()
-            val i1 = minOf(i0 + 1, input.lastIndex)
-            val frac = pos - i0
-            out[i] = (input[i0] * (1.0 - frac) + input[i1] * frac).toFloat()
-        }
-        return out
     }
 
     private fun fourcc(b: ByteArray, off: Int): Int =
@@ -367,21 +623,5 @@ object Transcriber {
             ((b[off + 2].toInt() and 0xff) shl 16) or
             ((b[off + 3].toInt() and 0xff) shl 24)
 
-    private class ByteArraySink {
-        var bytes = ByteArray(1 shl 16)
-            private set
-        var length = 0
-            private set
-
-        fun write(src: ByteBuffer, offset: Int, size: Int) {
-            if (length + size > bytes.size) {
-                bytes = bytes.copyOf(maxOf(bytes.size * 2, length + size))
-            }
-            val savedPos = src.position()
-            src.position(offset)
-            src.get(bytes, length, size)
-            src.position(savedPos)
-            length += size
-        }
-    }
+    private fun le32u(b: ByteArray, off: Int): Long = le32(b, off).toLong() and 0xffffffffL
 }
