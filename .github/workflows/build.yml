@@ -114,7 +114,7 @@ jobs:
       - name: Assemble Android 15 ARM64 APK
         run: |
           VC=$((1100 + ${{ github.run_number }}))
-          VN="3.7.${{ github.run_number }}"
+          VN="3.8.${{ github.run_number }}"
           echo "Building versionCode=$VC versionName=$VN"
           ./gradlew assembleDebug -PversionCode="$VC" -PversionName="$VN" --no-daemon --stacktrace || {
             echo "::error::Gradle assembleDebug failed."

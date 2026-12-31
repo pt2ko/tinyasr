@@ -4,12 +4,13 @@ Offline, on-device speech recognition rewritten in **Kotlin** for **Android 15 (
 
 No `INTERNET` permission. No accounts. Audio and transcripts never leave the device.
 
-## What's new in v3.7
+## What's new in v3.8
 
-- **Seamless portrait, landscape & auto-rotate** — `MainActivity` now adapts live inside `onConfigurationChanged()` with zero Activity restart (so active recording, Live captions, and file transcription never interrupt when rotating). In landscape/wide mode, **Studio** + **Transcript** and **Engine & models** + **More** sit cleanly side-by-side with refreshed cutout/navigation-bar insets; both `SpeechRecognizeActivity` and the Voice Input dialog scroll smoothly on short screens.
-- **Fluid 120 Hz OLED animations & graphics** — added `AmbientAuroraView` (3 drifting radial glow orbs over pure `#000000` black that shift palette by mode and auto-pause when hidden), upgraded `PulseRingsView` to 3 staggered concentric rings with an inner glow core, enhanced `WaveformView` with 30 gradient bars and a hairline baseline, and added smooth show/hide transitions, gliding progress bar interpolation, staggered card entrances, and micro-bounce feedback on Copy / Save / Share / tuning pills.
-- **Hardened GitHub Actions CI & keystore continuity** — added `DEBUG_KEYSTORE_BASE64` secret support + CRLF-safe `debug.keystore.base64` decoding, auto-wired Android NDK `clang`/`llvm-ar` toolchain variables in `scripts/build-engine.sh`, explicit `::error::` step annotations, `./gradlew ... --stacktrace`, and CI `versionCode = 1100 + run_number` (`3.7.<run_number>`).
-- **Voice input & proven engine tuning** — retains v3.6's standard `RECOGNIZE_SPEECH` popup chooser, live `voice_recognition_service` status dialog with One UI 7 path instructions, unaltered linear audio default (optional DC filter), verified Blackman windowed-sinc anti-aliasing resampler, greedy zero-lag Live & dictation decoding, `10 s` streaming file chunks, and smart punctuation spacing (including Bengali `।`).
+- **Field-recorder OLED design** — stripped out neon glows, pulsing aurora orbs, and tinted rainbow tiles in favor of a flat matte black (`#000000` / `#0D0D0F`) instrument layout with crisp `1dp` hairlines, chalk-white primary actions, and a single vermilion Record accent.
+- **Purpose-built tactile controls** — replaced generic stacked buttons and static bars with `TapeDeckMeterView` (real-time scrolling waveform tape, calibrated dB ruler, and smooth file scrub bar), `ShutterButtonView` (spring-morphing Record circle / Stop square with hairline pulse), and `SegmentedSwitchView` (single-view sliding-thumb control for Decoding and Threads).
+- **Live tabular timer** — shows `MM:SS.d` tenths of a second in monospace tabular numerals during recording and Live sessions.
+- **Cleaner, modular Kotlin** — trimmed `MainActivity` from ~1,858 lines down to ~1,470 lines by extracting `Formatters` and `MainDialogs`, removing dead views/drawables, and tightening copy across the UI.
+- **Preserves v3.6–v3.7 reliability** — seamless portrait/landscape rotation with zero Activity restart, `RECOGNIZE_SPEECH` popup chooser, honest Voice Input settings dialog, optional DC filter (raw signal default), greedy Live/dictation decoding, one-by-one model deletion, and persistent signing keystore caching in GitHub Actions.
 
 ## Repository layout
 

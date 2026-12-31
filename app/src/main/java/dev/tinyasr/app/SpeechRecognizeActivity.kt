@@ -53,8 +53,7 @@ class SpeechRecognizeActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var textView: TextView
     private lateinit var partialView: TextView
-    private lateinit var pulseRings: PulseRingsView
-    private lateinit var waveform: WaveformView
+    private lateinit var tapeDeck: TapeDeckMeterView
     private lateinit var doneBtn: Button
     private lateinit var cancelBtn: Button
 
@@ -69,16 +68,12 @@ class SpeechRecognizeActivity : Activity() {
         statusView = findViewById(R.id.srStatus)
         textView = findViewById(R.id.srText)
         partialView = findViewById(R.id.srPartial)
-        pulseRings = findViewById(R.id.srPulseRings)
-        waveform = findViewById(R.id.srWaveform)
+        tapeDeck = findViewById(R.id.srTapeDeck)
         doneBtn = findViewById(R.id.srDoneBtn)
         cancelBtn = findViewById(R.id.srCancelBtn)
 
         val prompt = intent?.getStringExtra(RecognizerIntent.EXTRA_PROMPT)?.takeIf { it.isNotBlank() }
         promptView.text = prompt ?: getString(R.string.sr_default_prompt)
-
-        pulseRings.setAccentColor(getColor(R.color.accent_live))
-        waveform.setAccentColor(getColor(R.color.accent_live))
 
         UiMotion.attachPressScale(doneBtn)
         UiMotion.attachPressScale(cancelBtn)
@@ -197,8 +192,7 @@ class SpeechRecognizeActivity : Activity() {
                     if (!listening || finishing) return@postUi
                     statusView.text = getString(R.string.live_running, chosenLang)
                     doneBtn.isEnabled = true
-                    pulseRings.setActive(true)
-                    waveform.setActive(true)
+                    tapeDeck.setMode(TapeDeckMeterView.Mode.LIVE)
                     try {
                         mic.start(::onAudioChunk)
                     } catch (t: Throwable) {
@@ -222,7 +216,7 @@ class SpeechRecognizeActivity : Activity() {
         val session = sessionHandle
         if (!listening || finishing || session == 0L) return
 
-        waveform.pushLevel(level)
+        tapeDeck.pushLevel(level)
         val samples = Engine.pcm16ToFloat(pcm, length)
         if (enhanceAudio) {
             dcBlocker.processInPlace(samples, samples.size)
@@ -315,8 +309,7 @@ class SpeechRecognizeActivity : Activity() {
         doneBtn.isEnabled = false
         cancelBtn.isEnabled = false
         mic.stop()
-        pulseRings.setActive(false)
-        waveform.setActive(false)
+        tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         statusView.setText(R.string.sr_finishing)
 
         val session = sessionHandle
@@ -374,8 +367,7 @@ class SpeechRecognizeActivity : Activity() {
 
     private fun cleanupSessionOnly() {
         mic.stop()
-        pulseRings.setActive(false)
-        waveform.setActive(false)
+        tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val session = sessionHandle
         sessionHandle = 0L
@@ -393,8 +385,7 @@ class SpeechRecognizeActivity : Activity() {
     }
 
     private fun showErrorAndDisableDone(message: String) {
-        pulseRings.setActive(false)
-        waveform.setActive(false)
+        tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         doneBtn.isEnabled = false
         statusView.text = getString(R.string.error_prefix, message)
         textView.text = getString(R.string.sr_setup_hint)

@@ -1,44 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tinyasr</string>
-    <string name="app_tagline">Offline speech · on device</string>
+    <string name="app_tagline">Offline speech</string>
 
     <!-- sections -->
-    <string name="section_models">Engine &amp; models</string>
-    <string name="section_transcribe">Studio</string>
+    <string name="section_models">Models</string>
+    <string name="section_transcribe">Recorder</string>
     <string name="section_transcript">Transcript</string>
-    <string name="section_more">More</string>
-    <string name="section_crash">Previous crash captured</string>
-    <string name="label_pack">Model pack</string>
+    <string name="section_more">System</string>
+    <string name="section_crash">Previous crash</string>
+    <string name="label_pack">Pack</string>
     <string name="label_language">Language</string>
-    <string name="label_decoding">Decoding mode</string>
-    <string name="label_threads">CPU threads</string>
+    <string name="label_decoding">Decoding</string>
+    <string name="label_threads">Threads</string>
     <string name="label_enhance">DC filter</string>
-    <string name="enhance_on">ON</string>
-    <string name="enhance_off">OFF</string>
-    <string name="enhance_hint_on">Linear DC-offset removal active (anti-alias resampling always on)</string>
-    <string name="enhance_hint_off">Recommended · unaltered linear audio (anti-alias resampling always on)</string>
+    <string name="enhance_on">On</string>
+    <string name="enhance_off">Off</string>
+    <string name="enhance_hint_on">Sub-bass &amp; DC offset filter on.</string>
+    <string name="enhance_hint_off">Raw signal (recommended).</string>
 
-    <!-- engine tuning segments -->
+    <!-- engine tuning -->
     <string name="beam_fast">Fast</string>
     <string name="beam_balanced">Balanced</string>
     <string name="beam_accurate">Accurate</string>
-    <string name="beam_hint_fast">Greedy decode · lowest latency &amp; battery</string>
-    <string name="beam_hint_balanced">Beam 4 · recommended speed &amp; accuracy</string>
-    <string name="beam_hint_accurate">Beam 8 · maximum accuracy for noisy audio</string>
+    <string name="beam_hint_fast">Greedy decoding — lowest latency.</string>
+    <string name="beam_hint_balanced">Beam 4 — good default for recordings.</string>
+    <string name="beam_hint_accurate">Beam 8 — slower, best for noisy clips.</string>
     <string name="threads_auto">Auto</string>
     <string name="threads_2">2</string>
     <string name="threads_4">4</string>
     <string name="threads_6">6</string>
-    <string name="threads_hint_auto">Performance cores with UI headroom · smooth 120 Hz</string>
-    <string name="threads_hint_fixed">%1$d worker threads active on loaded engine</string>
+    <string name="threads_hint_auto">Leaves headroom for smooth scrolling.</string>
+    <string name="threads_hint_fixed">Pinned to %1$d worker threads.</string>
 
-    <!-- status pills -->
-    <string name="badge_engine_ok">Engine v%1$d</string>
-    <string name="badge_engine_missing">Engine missing</string>
-    <string name="badge_vad_ok">VAD ready</string>
-    <string name="badge_vad_missing">VAD missing</string>
-    <string name="badge_packs_none">No packs</string>
+    <!-- status badges -->
+    <string name="badge_engine_ok">v%1$d</string>
+    <string name="badge_engine_missing">no engine</string>
+    <string name="badge_vad_ok">VAD ok</string>
+    <string name="badge_vad_missing">no VAD</string>
+    <string name="badge_packs_none">0 packs</string>
     <string name="badge_lid_ok">LID</string>
     <string name="badge_par_ok">PAR</string>
     <plurals name="badge_packs_count">
@@ -59,105 +59,103 @@
     <string name="cancel">Cancel</string>
     <string name="import_models">Import</string>
     <string name="manage_packs">Manage</string>
-    <string name="get_models">Browse HuggingFace models ↗</string>
-    <string name="manage_packs_title">Installed models (%1$s)</string>
-    <string name="manage_models_subtitle">Tap the trash icon to remove one model at a time.</string>
+    <string name="get_models">Download models ↗</string>
+    <string name="manage_packs_title">Installed (%1$s)</string>
+    <string name="manage_models_subtitle">Remove files one at a time.</string>
     <string name="manage_packs_empty">No models installed yet.</string>
     <string name="delete_pack_confirm">Remove %1$s?</string>
-    <string name="delete_pack_message">This removes only %1$s (%2$s). Other models stay installed.</string>
+    <string name="delete_pack_message">Removes only %1$s (%2$s). Everything else stays.</string>
     <string name="pack_deleted">Removed %1$s</string>
-    <string name="model_role_vad">Required voice activity detector</string>
-    <string name="model_role_lid">Optional language identifier</string>
-    <string name="model_role_par">Optional paragraph formatter</string>
+    <string name="model_role_vad">Voice activity detector</string>
+    <string name="model_role_lid">Language ID</string>
+    <string name="model_role_par">Paragraph formatter</string>
     <string name="save_text">Save</string>
     <string name="share">Share</string>
     <string name="copy_text">Copy</string>
     <string name="clear_text">Clear</string>
-    <string name="cleared">Transcript cleared</string>
+    <string name="cleared">Cleared</string>
     <string name="use_as_stt">Voice input</string>
-    <string name="copy_log">Copy log</string>
-    <string name="copy_crash">Copy crash</string>
+    <string name="copy_log">Log</string>
+    <string name="copy_crash">Copy trace</string>
     <string name="dismiss">Dismiss</string>
-    <string name="enable_models">Enable models</string>
+    <string name="enable_models">Re-enable</string>
     <string name="remove">Remove</string>
     <string name="close">Close</string>
 
     <!-- empty / progress -->
     <string name="loading_pack">Loading %1$s…</string>
     <string name="importing">Importing %1$d file(s)…</string>
-    <string name="empty_state">Ready when you are.\nChoose File, Record, or Live.</string>
-    <string name="copying_audio">Preparing audio…</string>
+    <string name="empty_state">Tap the red button to record, or pick a file.</string>
+    <string name="copying_audio">Reading audio…</string>
     <string name="transcribing">Transcribing…</string>
-    <string name="transcribing_pct">Transcribing… %1$d%%</string>
-    <string name="cancelling">Cancelling…</string>
-    <string name="cancelled">Transcription cancelled</string>
-    <string name="recording">Recording… tap Stop to transcribe</string>
-    <string name="recording_empty">The recording was empty</string>
-    <string name="live_starting">Starting live…</string>
+    <string name="transcribing_pct">Transcribing %1$d%%</string>
+    <string name="cancelling">Stopping…</string>
+    <string name="cancelled">Cancelled</string>
+    <string name="recording">Recording…</string>
+    <string name="recording_empty">Recording was empty.</string>
+    <string name="live_starting">Starting mic…</string>
     <string name="live_running">Live · %1$s</string>
     <string name="live_silent">Listening…</string>
-    <string name="meta_live">live session · %1$s</string>
+    <string name="meta_live">live · %1$s</string>
     <string name="meta_file_fast">%1$s · %2$s · %3$.1f× RT · %4$d ms · %5$s</string>
-    <string name="meta_file">%1$s · decode %2$d ms · transcribe %3$d ms · %4$s</string>
-    <string name="meta_local">AMOLED studio · 100% offline · zero network</string>
+    <string name="meta_file">%1$s · decode %2$d ms · run %3$d ms · %4$s</string>
+    <string name="meta_local">On-device · no network permission</string>
 
     <!-- status -->
-    <string name="preparing">Preparing…</string>
+    <string name="preparing">Starting…</string>
     <string name="status_ready">Ready · %1$s</string>
     <string name="status_done">Done</string>
-    <string name="status_nothing">Nothing recognized — check language and audio</string>
-    <string name="status_no_packs">Import a *.tzf or *.tzf.gz language pack to start</string>
-    <string name="status_no_models">Import silero_vad.onnx.gz and a *.tzf.gz pack to start</string>
-    <string name="status_no_vad">Import silero_vad.onnx.gz alongside your language pack</string>
-    <string name="status_engine_missing">Native ARM64 engine not bundled in this build</string>
-    <string name="status_tzf_mismatch">%1$s is TZF%2$d, while this engine (v%3$d) reads up to TZF%3$d</string>
-    <string name="safe_mode_status">Engine crashed twice — models paused. Tap Enable models or remove a pack in Manage.</string>
+    <string name="status_nothing">Nothing heard — check language and audio.</string>
+    <string name="status_no_packs">Import a .tzf or .tzf.gz language pack first.</string>
+    <string name="status_no_models">Import silero_vad.onnx.gz and a .tzf.gz pack to begin.</string>
+    <string name="status_no_vad">Missing silero_vad.onnx.gz — import it with your pack.</string>
+    <string name="status_engine_missing">Native engine not bundled in this build.</string>
+    <string name="status_tzf_mismatch">%1$s uses TZF%2$d, but this engine reads up to TZF%3$d.</string>
+    <string name="safe_mode_status">Engine crashed twice — models paused. Tap Re-enable or remove a pack.</string>
     <string name="crashed_before">Previous run ended during %1$s.</string>
-    <string name="models_enabled">Models enabled — pack loads on next run</string>
-    <string name="error_prefix">Error: %1$s</string>
-    <string name="mic_denied">Microphone permission denied</string>
-    <string name="err_no_pack">No model pack installed</string>
-    <string name="err_safe_mode">Models are paused after a crash — tap Enable models</string>
-    <string name="err_session">Could not start the recognizer</string>
+    <string name="models_enabled">Models re-enabled.</string>
+    <string name="error_prefix">%1$s</string>
+    <string name="mic_denied">Microphone permission denied.</string>
+    <string name="err_no_pack">No model pack installed.</string>
+    <string name="err_safe_mode">Models are paused — tap Re-enable.</string>
+    <string name="err_session">Could not start recognizer.</string>
 
     <!-- results -->
-    <string name="copied">Copied to clipboard</string>
-    <string name="log_copied">Log copied to clipboard</string>
-    <string name="crash_copied">Crash trace copied to clipboard</string>
+    <string name="copied">Copied</string>
+    <string name="log_copied">Log copied</string>
+    <string name="crash_copied">Trace copied</string>
     <string name="saved">Saved</string>
     <string name="imported">Imported %1$d file(s)</string>
     <string name="nothing_to_save">Nothing to save</string>
     <string name="nothing_to_share">Nothing to share</string>
     <string name="share_transcript">Share transcript</string>
-    <string name="browser_unavailable">No browser available to open HuggingFace</string>
+    <string name="browser_unavailable">No browser found</string>
 
-    <!-- explainer -->
+    <!-- about -->
     <string name="how_it_works">About</string>
     <string name="about_text">
-        <b>Engine</b> — upstream <b>dkaraush/tinyasr</b> INT4 engine compiled with full release LTO, <b>-O3</b> JNI bridge, and ARM64 NEON / dotprod / i8mm acceleration. Supports Zapformer (arch=1), Zipformer2, TZF1–TZF7+ packs (including Bengali <b>gu-bn-pa-si-or-as.tzf.gz</b>, English, Arabic), and Silero VAD v5/v6.\n\n
-        <b>Proven accuracy &amp; speed</b> — Blackman windowed-sinc anti-aliased resampling preserves consonants from 44.1/48 kHz recordings; unaltered linear audio by default (optional DC-offset filter), 10 s streaming file chunks, greedy zero-lag Live &amp; dictation decoding, trailing silence padding, and smart punctuation (including Bengali ।).\n\n
-        <b>Voice input</b> — supports both Android\'s standard voice-to-text dialog (<b>RECOGNIZE_SPEECH</b>) and system speech service. Tap <b>Voice input</b> to see live status and pick tinyasr.\n\n
-        <b>One-by-one removal</b> — tap <b>Manage</b> to inspect storage and delete individual models without affecting the rest.\n\n
-        Zero network permission inside this app. Audio and transcripts stay on your device.
+        Uses <b>dkaraush/tinyasr</b> (INT4 Zapformer &amp; Zipformer2) compiled for ARM64 with Silero VAD v5/v6 and TZF1–TZF7+ packs (Bengali, English, Arabic, and more).\n\n
+        Non-16 kHz files are downsampled with a windowed-sinc anti-aliasing filter. Live captions and dictation use greedy decoding for instant response; recorded files use your selected beam width.\n\n
+        No network permission. Audio and text stay on your phone.
     </string>
-    <string name="stt_hint">Open Voice input in Settings to select tinyasr as the system engine.</string>
-    <string name="stt_manual">Open Settings → Apps → Choose default apps → Digital assistant app → Voice input</string>
+    <string name="stt_hint">Pick tinyasr under Voice input in Settings.</string>
+    <string name="stt_manual">Settings → Apps → Choose default apps → Digital assistant app → Voice input</string>
 
     <!-- voice input setup dialog -->
-    <string name="voice_dialog_title">Voice input setup</string>
-    <string name="voice_status_active">System speech engine: tinyasr is active.</string>
-    <string name="voice_status_other">System speech engine: %1$s</string>
-    <string name="voice_status_unknown">System speech engine: not readable on this device.</string>
-    <string name="voice_dialog_explain">Apps can use tinyasr in two ways: the standard voice-to-text popup (pick tinyasr → Always in the chooser below) or the system speech recognition service in Settings.</string>
-    <string name="voice_btn_test_picker">Test / choose voice-to-text dialog</string>
-    <string name="voice_btn_open_settings">Open speech &amp; assistant settings</string>
-    <string name="voice_oneui_note">On Samsung One UI 7, system settings opens the Digital assistant screen. Tap Voice input there, or go to Settings → General management → Keyboard list and default.</string>
-    <string name="voice_picker_unavailable">No voice input handler available</string>
-    <string name="meta_voice_dialog">voice dialog · greedy</string>
+    <string name="voice_dialog_title">Voice input</string>
+    <string name="voice_status_active">System engine: tinyasr</string>
+    <string name="voice_status_other">System engine: %1$s</string>
+    <string name="voice_status_unknown">System engine: unavailable to read here</string>
+    <string name="voice_dialog_explain">Choose tinyasr for voice popups (Always in the chooser below) or select it as the phone speech service in Settings.</string>
+    <string name="voice_btn_test_picker">Test / set voice popup</string>
+    <string name="voice_btn_open_settings">Open speech settings</string>
+    <string name="voice_oneui_note">On One UI 7, Settings opens the assistant page — tap Voice input there, or check General management → Keyboard list and default.</string>
+    <string name="voice_picker_unavailable">No voice popup handler available</string>
+    <string name="meta_voice_dialog">voice popup · greedy</string>
 
     <!-- speech recognize dialog activity -->
-    <string name="sr_default_prompt">Speak now (offline)</string>
+    <string name="sr_default_prompt">Speak now</string>
     <string name="sr_done">Done</string>
     <string name="sr_finishing">Finishing…</string>
-    <string name="sr_setup_hint">Open tinyasr first to make sure silero_vad and a language pack are installed.</string>
+    <string name="sr_setup_hint">Open tinyasr and import silero_vad plus a language pack first.</string>
 </resources>
