@@ -55,16 +55,31 @@ impl Default for VadState {
 impl Vad {
     pub fn from_onnx(b: &[u8]) -> Result<Vad, &'static str> {
         let g = Graph::parse(b)?;
-        // weights of the 16 kHz branch (sr == 16000 is the `then` branch of the first If)
+        // Weights of the 16 kHz branch: Silero VAD v5 uses `If_0_then_branch__Inline_0__`,
+        // while v6 / 16k_op15 exports may omit the prefix or vary the branch index.
         let w = |name: &str| -> Result<Vec<f32>, &'static str> {
             let mut key = alloc::string::String::from("If_0_then_branch__Inline_0__");
             key.push_str(name);
-            Ok(g.tensor(&key).map_err(|_| "silero_vad.onnx: weights not found (Silero VAD v5 expected)")?.f32s())
+            if let Ok(t) = g.tensor(&key) {
+                return Ok(t.f32s());
+            }
+            if let Ok(t) = g.tensor(name) {
+                return Ok(t.f32s());
+            }
+            if let Some((_, t)) = g.tensors.iter().find(|(k, _)| {
+                k.ends_with(name) && k.contains("then_branch")
+            }) {
+                return Ok(t.f32s());
+            }
+            if let Some((_, t)) = g.tensors.iter().find(|(k, _)| k.ends_with(name)) {
+                return Ok(t.f32s());
+            }
+            Err("silero_vad.onnx: weights not found (Silero VAD v5/v6 expected)")
         };
         // a weight of exactly n values
         let wn = |name: &str, n: usize| -> Result<Vec<f32>, &'static str> {
             let v = w(name)?;
-            if v.len() == n { Ok(v) } else { Err("silero_vad.onnx: a weight has an unexpected size (Silero VAD v5 expected)") }
+            if v.len() == n { Ok(v) } else { Err("silero_vad.onnx: a weight has an unexpected size (Silero VAD v5/v6 expected)") }
         };
         let basis = wn("stft.forward_basis_buffer", 258 * 256)?;
         let mut convs = Vec::new();

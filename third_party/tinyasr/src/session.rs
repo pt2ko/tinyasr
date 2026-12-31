@@ -453,10 +453,11 @@ impl<'m> Session<'m> {
         self.stoks.extend(new);
         // Silero, 32 ms chunks; speech from p > 0.5 until p < 0.35
         self.vbuf.extend_from_slice(&f);
+        let (v_on, v_off) = (self.m.asr.vad_on, self.m.asr.vad_off);
         while self.vbuf.len() >= CHUNK {
             let p = self.m.vad.chunk(&mut self.vst, &self.vbuf[..CHUNK]);
             self.vbuf.drain(..CHUNK);
-            self.v_on = p > 0.5 || (self.v_on && p > 0.35);
+            self.v_on = p > v_on || (self.v_on && p > v_off);
         }
         let voiced = self.v_on;
         // end of utterance: the end-of-turn head at 0.24 s of silence (it was trained on 0-0.5 s of silence after the

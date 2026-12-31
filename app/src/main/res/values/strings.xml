@@ -14,7 +14,7 @@
     <string name="label_language">Language</string>
 
     <!-- status pills -->
-    <string name="badge_engine_ok">Engine ready</string>
+    <string name="badge_engine_ok">Engine v%1$d</string>
     <string name="badge_engine_missing">Engine missing</string>
     <string name="badge_vad_ok">VAD ready</string>
     <string name="badge_vad_missing">VAD missing</string>
@@ -39,18 +39,25 @@
     <string name="live">Live</string>
     <string name="stop_live">Stop</string>
     <string name="import_models">Import HuggingFace / Local Models</string>
+    <string name="manage_packs">Manage packs</string>
+    <string name="get_models">Get models</string>
+    <string name="manage_packs_title">Installed models (%1$s)</string>
+    <string name="manage_packs_empty">No language packs installed yet.</string>
+    <string name="delete_pack_confirm">Delete %1$s?</string>
+    <string name="pack_deleted">Removed %1$s</string>
     <string name="save_text">Save</string>
     <string name="share">Share</string>
     <string name="copy_text">Copy</string>
     <string name="use_as_stt">Use as phone speech engine</string>
     <string name="stt_subtitle">System-wide offline dictation inside Settings</string>
-    <string name="remove_models">Remove models</string>
+    <string name="remove_models">Remove all</string>
     <string name="remove_models_message">Deletes installed .tzf packs, silero_vad.onnx, tinylid.bin, and tinypar.tpar from internal storage.</string>
     <string name="copy_log">Copy log</string>
     <string name="copy_crash">Copy crash</string>
     <string name="dismiss">Dismiss</string>
     <string name="enable_models">Enable models</string>
     <string name="remove">Remove</string>
+    <string name="close">Close</string>
 
     <!-- empty / progress -->
     <string name="loading_pack">Loading %1$s…</string>
@@ -96,16 +103,17 @@
     <string name="nothing_to_save">Nothing to save</string>
     <string name="nothing_to_share">Nothing to share</string>
     <string name="share_transcript">Share transcript</string>
+    <string name="browser_unavailable">No browser available to open HuggingFace</string>
 
     <!-- explainer -->
     <string name="how_it_works">Models &amp; Tips</string>
     <string name="about_text">
-        <b>Models</b> — supports TelegramMessenger/TinyASR downloads directly: <b>*.tzf.gz</b> language packs (TZF1–TZF9), <b>silero_vad.onnx.gz</b> (required), plus optional <b>tinylid.bin.gz</b> and <b>tinypar.tpar.gz</b>. Share or Open directly from Files or Telegram; installed files survive updates.\n\n
-        <b>Engine note</b> — the bundled Rust engine (v6) decodes TZF1–TZF6 packs natively. Newer TZF7 packs import cleanly and show a compatibility notice if mismatched.\n\n
+        <b>Models</b> — supports TelegramMessenger/TinyASR packs directly: <b>*.tzf.gz</b> (TZF1–TZF7 including Bengali <b>bn.tzf.gz</b>, Arabic, English, etc.), <b>silero_vad.onnx.gz</b> (v5 &amp; v6), plus optional <b>tinylid.bin.gz</b> and <b>tinypar.tpar.gz</b>. Share or Open directly from Files or Telegram; installed files survive updates.\n\n
+        <b>Native engine v7</b> — reads TZF1–TZF7 with per-model VAD thresholds and reports exact engine diagnostics if a model fails to load.\n\n
         <b>File</b> — transcribe m4a, mp3, ogg, wav, flac, and more.\n
         <b>Record</b> — capture a voice note for full-context punctuation.\n
         <b>Live</b> — real-time streaming captions with committed + partial text.\n\n
-        Zero network permission. Audio and transcripts stay on your device.
+        Zero network permission inside this app. Audio and transcripts stay on your device.
     </string>
     <string name="stt_hint">Choose tinyasr in the list. Being installed is not enough — it has to be selected.</string>
     <string name="stt_manual">Open Settings → System → Languages → Speech and choose tinyasr</string>

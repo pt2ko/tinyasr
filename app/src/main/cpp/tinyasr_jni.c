@@ -75,10 +75,27 @@ static char *dup_utf(JNIEnv *env, jstring s) {
     return d;
 }
 
+static _Thread_local char g_last_error[256] = {0};
+
+static void set_last_error(const char *msg) {
+    if (msg == NULL) {
+        g_last_error[0] = '\0';
+        return;
+    }
+    snprintf(g_last_error, sizeof g_last_error, "%s", msg);
+}
+
 JNIEXPORT jint JNICALL
 Java_dev_tinyasr_app_TinyAsr_nativeVersion(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;
     return (jint)tinyasr_version();
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_tinyasr_app_TinyAsr_nativeLastError(JNIEnv *env, jclass clazz) {
+    (void)clazz;
+    if (g_last_error[0] == '\0') return NULL;
+    return (*env)->NewStringUTF(env, g_last_error);
 }
 
 /* Loads a .tzf pack and silero_vad.onnx; 0 on failure. */
@@ -87,6 +104,7 @@ Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
                                              jstring modelPath, jstring vadPath,
                                              jint threads) {
     (void)clazz;
+    set_last_error(NULL);
     char *mp = dup_utf(env, modelPath);
     char *vp = dup_utf(env, vadPath);
     size_t mn = 0, vn = 0;
@@ -99,11 +117,15 @@ Java_dev_tinyasr_app_TinyAsr_nativeLoadPaths(JNIEnv *env, jclass clazz,
         char err[256] = {0};
         m = tinyasr_load(mb, mn, vb, vn, err, sizeof err);
         if (m == NULL) {
-            /* The caller shows this in its log. */
-            __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_load: %s", err);
+            set_last_error(err[0] != '\0' ? err : "tinyasr_load failed");
+            __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "tinyasr_load: %s", g_last_error);
         }
+    } else if (mb == NULL) {
+        set_last_error("cannot read model pack (.tzf) file");
+        __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "%s", g_last_error);
     } else {
-        __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "cannot read model or VAD file");
+        set_last_error("cannot read silero_vad.onnx file");
+        __android_log_print(ANDROID_LOG_ERROR, "tinyasr", "%s", g_last_error);
     }
     free(mb);
     free(vb);

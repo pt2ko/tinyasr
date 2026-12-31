@@ -251,6 +251,32 @@ object ModelStore {
         }
     }
 
+    /** Deletes a single installed `.tzf` pack safely. */
+    fun deletePack(context: Context, pack: File): Boolean {
+        val dirCanon = try {
+            dir(context).canonicalPath
+        } catch (_: IOException) {
+            return false
+        }
+        val fileCanon = try {
+            pack.canonicalPath
+        } catch (_: IOException) {
+            return false
+        }
+        if (!fileCanon.startsWith(dirCanon + File.separator)) return false
+        val removed = pack.delete()
+        if (removed) {
+            log(context, "deleted ${pack.name}")
+        }
+        return removed
+    }
+
+    /** Total size in bytes of all installed model files inside `filesDir/tinyasr`. */
+    fun totalBytes(context: Context): Long {
+        val files = dir(context).listFiles() ?: return 0L
+        return files.filter { it.isFile }.sumOf { it.length() }
+    }
+
     /** Deletes installed `.tzf` packs, VAD, `tinylid.bin`, and `tinypar.tpar` (keeps logs). */
     fun clear(context: Context) {
         val files = dir(context).listFiles() ?: return

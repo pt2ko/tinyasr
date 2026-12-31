@@ -7,11 +7,12 @@ No `INTERNET` permission. No accounts. Audio and transcripts never leave the dev
 ## Features
 
 - **Kotlin codebase on Gradle 9.3.1 + AGP 9.1.1** — clean built-in Kotlin build targeting Android 15 (API 35), ARM64, and 16 KB page sizes.
-- **HuggingFace `TelegramMessenger/TinyASR` model import** — imports `*.tzf` / `*.tzf.gz` (`TZF1`–`TZF9`), `silero_vad.onnx` / `.gz` (required), `tinylid.bin` / `.gz` (`TLID`), and `tinypar.tpar` / `.gz` (`TPAR`) via the picker or Share / Open with from Files or Telegram. Handles duplicate suffixes (`(1)`), multi-layer gzip, opaque Android 15 URIs, and pure-Kotlin language header parsing for `TZF3`–`TZF9`.
-- **Engine compatibility diagnostics** — the vendored Rust engine (`third_party/tinyasr`, v6) decodes `TZF1`–`TZF6` packs natively. Newer `TZF7+` packs import cleanly and display an explicit version notice when mismatched.
+- **HuggingFace `TelegramMessenger/TinyASR` model import** — imports `*.tzf` / `*.tzf.gz` (`TZF1`–`TZF7` natively including Bengali `bn.tzf.gz`, plus forward-compatible `TZF8`/`TZF9` header inspection), `silero_vad.onnx` / `.gz` (v5 & v6, required), `tinylid.bin` / `.gz` (`TLID`), and `tinypar.tpar` / `.gz` (`TPAR`) via the picker or Share / Open with from Files or Telegram. Handles duplicate suffixes (`(1)`), multi-layer gzip, opaque Android 15 URIs, and pure-Kotlin language header parsing.
+- **Native engine v7 & diagnostics** — the vendored Rust engine (`third_party/tinyasr`, v7) decodes `TZF1`–`TZF7` packs with per-model `vad_on`/`vad_off` thresholds and Silero VAD v5/v6 weight layouts. Exact native load errors propagate via JNI (`nativeLastError()`), and the app displays the live engine version badge.
+- **Pack management & human-readable languages** — inspect total storage and delete individual packs via **Manage packs**, open the HuggingFace models page directly in your browser (**Get models**, keeping zero `INTERNET` permission inside the app), and pick languages with friendly names (e.g., `bn · Bengali`).
 - **File transcription** — decodes `m4a`, `mp3`, `ogg`, `wav`, `flac`, and other platform formats on device.
-- **Record & transcribe** — records 16 kHz mono WAV and runs full-context recognition.
-- **Live captions** — real-time streaming transcription with live audio level meter, committed text, and partial tail.
+- **Record & transcribe** — records 16 kHz mono WAV with an elapsed timer and runs full-context recognition.
+- **Live captions** — real-time streaming transcription with elapsed timer, live audio level meter, committed text, and partial tail.
 - **System speech engine** — registers an `android.speech.RecognitionService` for offline dictation across the phone.
 - **Smooth in-place updates** — every GitHub Actions build uses the shared signing keystore and an auto-incrementing `versionCode`, so updates install cleanly without uninstalling and keep imported models intact.
 

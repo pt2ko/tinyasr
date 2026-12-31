@@ -102,6 +102,10 @@ class Engine private constructor() {
         synchronized(lock) {
             val handle = TinyAsr.load(packPath, vadPath)
             if (handle == 0L) {
+                val reason = TinyAsr.lastErrorOrNull()
+                if (!reason.isNullOrEmpty()) {
+                    throw IllegalStateException("Could not load ${packFile.name}: $reason")
+                }
                 return
             }
             val count = TinyAsr.nativeLangCount(handle)

@@ -267,6 +267,32 @@
                 android:drawablePadding="8dp"
                 android:gravity="center"
                 android:text="@string/import_models" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/managePacksBtn"
+                    style="@style/ButtonSecondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/manage_packs" />
+
+                <Button
+                    android:id="@+id/getModelsBtn"
+                    style="@style/ButtonSecondary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="@string/get_models" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- transcribe controls card -->
@@ -276,11 +302,29 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp">
 
-            <TextView
-                style="@style/SectionLabel"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/section_transcribe" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/SectionLabel"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/section_transcribe" />
+
+                <TextView
+                    android:id="@+id/timerBadge"
+                    style="@style/PillChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_pill_brand"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/brand_bright"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"

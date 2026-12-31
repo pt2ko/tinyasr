@@ -168,10 +168,10 @@ impl<'a> Tensors<'a> {
             b"TZF2" => (true, false),
             // TZF4 (tinyasr 4): TZF3 + lang_dec (a version 3 library refuses it); TZF5 (tinyasr 5): may set
             // "first_block_all" = 0, which a version 4 library would ignore and decode wrongly, so it refuses TZF5;
-            // TZF6 (tinyasr 6): the writing rules "lang.K.units" / "lang.K.ends" / "lang.K.trim" (Chinese: one unit per
-            // character, 。？！ end a sentence), which a version 5 library would ignore (a sentence as one word)
-            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" => (true, true),
-            _ => return Err("not a tinyasr model file (TZF1/TZF2/TZF3/TZF4/TZF5/TZF6)"),
+            // TZF6 (tinyasr 6): writing rules ("lang.K.units" / "lang.K.ends" / "lang.K.trim");
+            // TZF7 (tinyasr 7): optional per-model VAD thresholds ("vad_on" / "vad_off")
+            b"TZF3" | b"TZF4" | b"TZF5" | b"TZF6" | b"TZF7" => (true, true),
+            _ => return Err("not a tinyasr model file (TZF1-TZF7)"),
         };
         let mut cfg = BTreeMap::new();
         for _ in 0..r.u32()? {
@@ -1171,6 +1171,9 @@ pub struct Model {
     pub pieces: Vec<String>,
     /// The languages, in the model's order (its lang_embed rows and output blocks).
     pub langs: Vec<LangInfo>,
+    /// Per-model Silero VAD activation/deactivation thresholds (TZF7; defaults 0.5 / 0.35).
+    pub vad_on: f32,
+    pub vad_off: f32,
 }
 
 /// A language of the model: its code and how its text is written, all from the model file (TZF3: "lang.K" = code,
@@ -1268,6 +1271,31 @@ fn file_langs(w: &Tensors, n: usize) -> R<Vec<LangInfo>> {
             Ok(l)
         })
         .collect()
+}
+
+/// Parses an optional TZF7 VAD threshold from text settings or integer cfg entries,
+/// falling back to `default` when absent or out of range.
+fn parse_vad_threshold(w: &Tensors, key: &str, default: f32) -> f32 {
+    if let Some(s) = w.text.get(key) {
+        if let Ok(v) = s.trim().parse::<f32>() {
+            if v.is_finite() && v > 0.01 && v < 0.99 {
+                return v;
+            }
+        }
+    }
+    if let Some(&iv) = w.cfg.get(key) {
+        if (1..=99).contains(&iv) {
+            return iv as f32 / 100.0;
+        }
+        if (100..=999).contains(&iv) {
+            return iv as f32 / 1000.0;
+        }
+        let fv = f32::from_bits(iv as u32);
+        if fv.is_finite() && fv > 0.01 && fv < 0.99 {
+            return fv;
+        }
+    }
+    default
 }
 
 impl Model {
@@ -1521,6 +1549,8 @@ impl Model {
         } else {
             None
         };
+        let vad_on = parse_vad_threshold(&w, "vad_on", 0.5);
+        let vad_off = parse_vad_threshold(&w, "vad_off", 0.35).min(vad_on);
         let head = Head::load(&mut w, enc_dim, dec_dim)?;
         Ok(Model {
             head,
@@ -1541,6 +1571,8 @@ impl Model {
             chunk,
             pieces: core::mem::take(&mut w.pieces),
             langs,
+            vad_on,
+            vad_off,
         })
     }
 

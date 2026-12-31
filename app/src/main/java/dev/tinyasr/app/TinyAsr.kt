@@ -50,15 +50,29 @@ object TinyAsr {
         }
     }
 
+    /** Exact reason recorded by the last failed [nativeLoadPaths] call on this thread. */
+    fun lastErrorOrNull(): String? {
+        if (!isAvailable) return unavailableReason
+        return try {
+            nativeLastError()?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     /** Convenience loader for a pack + Silero VAD path. Returns 0 when unavailable or on error. */
     fun load(modelPath: String, vadPath: String): Long {
         if (!isAvailable) return 0L
         return nativeLoadPaths(modelPath, vadPath, 0)
     }
 
-    /** The library's API/model-format version (e.g. 6 supports TZF1–TZF6). */
+    /** The library's API/model-format version (7 supports TZF1–TZF7 and Silero VAD v5/v6). */
     @JvmStatic
     external fun nativeVersion(): Int
+
+    /** Thread-local error detail from the most recent [nativeLoadPaths] failure. */
+    @JvmStatic
+    external fun nativeLastError(): String?
 
     /** Loads [modelPath] (.tzf) and [vadPath] (silero_vad.onnx); returns 0 on failure. */
     @JvmStatic
