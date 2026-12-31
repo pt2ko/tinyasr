@@ -32,16 +32,27 @@
             android:paddingBottom="14dp">
 
             <FrameLayout
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:background="@drawable/bg_logo_tile">
+                android:layout_width="64dp"
+                android:layout_height="64dp">
 
-                <ImageView
-                    android:layout_width="27dp"
-                    android:layout_height="27dp"
+                <dev.tinyasr.app.PulseRingsView
+                    android:id="@+id/headerPulseRings"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp" />
+
+                <FrameLayout
+                    android:layout_width="50dp"
+                    android:layout_height="50dp"
                     android:layout_gravity="center"
-                    android:contentDescription="@string/app_name"
-                    android:src="@drawable/ic_tinyasr" />
+                    android:background="@drawable/bg_logo_tile">
+
+                    <ImageView
+                        android:layout_width="27dp"
+                        android:layout_height="27dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/app_name"
+                        android:src="@drawable/ic_tinyasr" />
+                </FrameLayout>
             </FrameLayout>
 
             <LinearLayout
@@ -655,7 +666,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="@string/enhance_hint_on"
+                        android:text="@string/enhance_hint_off"
                         android:textColor="@color/on_surface_subtle"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -665,7 +676,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
-                    android:background="@drawable/bg_enhance_on"
+                    android:background="@drawable/bg_enhance_off"
                     android:clickable="true"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
@@ -674,8 +685,8 @@
                     android:minHeight="48dp"
                     android:paddingStart="14dp"
                     android:paddingEnd="14dp"
-                    android:text="@string/enhance_on"
-                    android:textColor="@color/accent_live"
+                    android:text="@string/enhance_off"
+                    android:textColor="@color/on_surface_muted"
                     android:textSize="12sp" />
             </LinearLayout>
 

@@ -43,4 +43,27 @@ object UiMotion {
             // Ignore device-specific haptic quirks.
         }
     }
+
+    /** Crisp micro-bounce confirmation on Copy / Save / Share actions. */
+    fun pop(view: View) {
+        view.animate().cancel()
+        view.scaleX = 0.92f
+        view.scaleY = 0.92f
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setInterpolator(springOut)
+            .setDuration(220L)
+            .start()
+    }
+
+    /** Gentle opacity fade-in when fresh text settles in the transcript well. */
+    fun fadeIn(view: View, fromAlpha: Float = 0.55f, durationMs: Long = 180L) {
+        view.animate().cancel()
+        view.alpha = fromAlpha
+        view.animate()
+            .alpha(1f)
+            .setDuration(durationMs)
+            .start()
+    }
 }

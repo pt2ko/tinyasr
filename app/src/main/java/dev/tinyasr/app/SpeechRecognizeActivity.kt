@@ -1,0 +1,410 @@
+package dev.tinyasr.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognizerIntent
+import android.util.Log
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.TextView
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Handles standard Android [RecognizerIntent.ACTION_RECOGNIZE_SPEECH] requests
+ * so users can pick **tinyasr** directly in Android's voice-to-text chooser
+ * ("Always" / "Just once") across apps and test dictation in one tap.
+ *
+ * Uses fast greedy streaming (`beam = 0`), optional linear DC-offset filtering,
+ * 240 ms trailing silence padding, and smart punctuation attachment.
+ */
+class SpeechRecognizeActivity : Activity() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val mic = MicCapture()
+    private val queue = ConcurrentLinkedQueue<FloatArray>()
+    private val draining = AtomicBoolean(false)
+    private val committed = StringBuilder()
+
+    @Volatile
+    private var listening = false
+
+    @Volatile
+    private var finishing = false
+
+    @Volatile
+    private var sessionHandle = 0L
+
+    private var dcBlocker = AudioDsp.DcBlocker(16000)
+    private var enhanceAudio = false
+    private var lastPartial = ""
+
+    private lateinit var prefs: Prefs
+    private lateinit var promptView: TextView
+    private lateinit var statusView: TextView
+    private lateinit var textView: TextView
+    private lateinit var partialView: TextView
+    private lateinit var pulseRings: PulseRingsView
+    private lateinit var waveform: WaveformView
+    private lateinit var doneBtn: Button
+    private lateinit var cancelBtn: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_speech_recognize)
+        setFinishOnTouchOutside(true)
+
+        prefs = Prefs(this)
+        promptView = findViewById(R.id.srPrompt)
+        statusView = findViewById(R.id.srStatus)
+        textView = findViewById(R.id.srText)
+        partialView = findViewById(R.id.srPartial)
+        pulseRings = findViewById(R.id.srPulseRings)
+        waveform = findViewById(R.id.srWaveform)
+        doneBtn = findViewById(R.id.srDoneBtn)
+        cancelBtn = findViewById(R.id.srCancelBtn)
+
+        val prompt = intent?.getStringExtra(RecognizerIntent.EXTRA_PROMPT)?.takeIf { it.isNotBlank() }
+        promptView.text = prompt ?: getString(R.string.sr_default_prompt)
+
+        pulseRings.setAccentColor(getColor(R.color.accent_live))
+        waveform.setAccentColor(getColor(R.color.accent_live))
+
+        UiMotion.attachPressScale(doneBtn)
+        UiMotion.attachPressScale(cancelBtn)
+        doneBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            stopAndReturn()
+        }
+        cancelBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            cancelAndClose()
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            return
+        }
+        startListening()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startListening()
+            } else {
+                showErrorAndDisableDone(getString(R.string.mic_denied))
+            }
+        }
+    }
+
+    private fun preferredPack(): File? {
+        val packs = ModelStore.packs(this)
+        if (packs.isEmpty()) return null
+        val saved = prefs.lastPack()
+        return packs.firstOrNull { it.name == saved } ?: packs.first()
+    }
+
+    private fun pickRequestedLang(): String {
+        val raw = intent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE) ?: return ""
+        var tag = raw.trim()
+        val dash = tag.indexOf('-')
+        if (dash > 0) tag = tag.substring(0, dash)
+        val underscore = tag.indexOf('_')
+        if (underscore > 0) tag = tag.substring(0, underscore)
+        return tag.lowercase(Locale.ROOT)
+    }
+
+    private fun resolveLang(wanted: String, available: Array<String>): String {
+        if (wanted.isNotEmpty()) {
+            available.firstOrNull { it.equals(wanted, ignoreCase = true) }?.let { return it }
+        }
+        return available.firstOrNull() ?: wanted.ifEmpty { "en" }
+    }
+
+    private fun startListening() {
+        if (!TinyAsr.isAvailable) {
+            showErrorAndDisableDone(TinyAsr.unavailableReason ?: getString(R.string.status_engine_missing))
+            return
+        }
+        val pack = preferredPack()
+        if (pack == null) {
+            showErrorAndDisableDone(getString(R.string.err_no_pack))
+            return
+        }
+        if (!ModelStore.hasVad(this)) {
+            showErrorAndDisableDone(getString(R.string.status_no_vad))
+            return
+        }
+
+        val wantedLang = pickRequestedLang().ifEmpty { prefs.choiceFor(pack) ?: "" }
+        enhanceAudio = prefs.audioEnhance()
+        dcBlocker = AudioDsp.DcBlocker(16000)
+        committed.setLength(0)
+        lastPartial = ""
+        queue.clear()
+        draining.set(false)
+        listening = true
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        statusView.setText(R.string.live_starting)
+        doneBtn.isEnabled = false
+
+        Engine.get().setThreads(prefs.threadCount())
+        Engine.get().submit(
+            packPath = pack.absolutePath,
+            job = { handle ->
+                if (!listening || finishing) return@submit
+                val chosenLang = resolveLang(wantedLang, handle.langs)
+                TinyAsr.nativePinFast()
+                val session = TinyAsr.nativeSessionNew(handle.models, chosenLang, 0)
+                if (session == 0L) {
+                    val reason = TinyAsr.lastErrorOrNull() ?: getString(R.string.err_session)
+                    throw IllegalStateException(reason)
+                }
+                if (!listening || finishing) {
+                    TinyAsr.nativeSessionFree(session)
+                    return@submit
+                }
+                sessionHandle = session
+                postUi {
+                    if (!listening || finishing) return@postUi
+                    statusView.text = getString(R.string.live_running, chosenLang)
+                    doneBtn.isEnabled = true
+                    pulseRings.setActive(true)
+                    waveform.setActive(true)
+                    try {
+                        mic.start(::onAudioChunk)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "speech activity mic failed", t)
+                        showErrorAndDisableDone(t.message ?: t::class.java.simpleName)
+                        cleanupSessionOnly()
+                    }
+                }
+            },
+            callback = { error ->
+                if (error != null && listening && !finishing) {
+                    listening = false
+                    sessionHandle = 0L
+                    postUi { showErrorAndDisableDone(error) }
+                }
+            }
+        )
+    }
+
+    private fun onAudioChunk(pcm: ByteArray, length: Int, level: Float) {
+        val session = sessionHandle
+        if (!listening || finishing || session == 0L) return
+
+        waveform.pushLevel(level)
+        val samples = Engine.pcm16ToFloat(pcm, length)
+        if (enhanceAudio) {
+            dcBlocker.processInPlace(samples, samples.size)
+        }
+        if (queue.size < 40) {
+            queue.add(samples)
+        }
+        scheduleDrain(session)
+    }
+
+    private fun scheduleDrain(session: Long) {
+        if (!draining.compareAndSet(false, true)) return
+        Engine.get().submit(
+            packPath = null,
+            job = {
+                try {
+                    val batch = ArrayList<FloatArray>(5)
+                    while (listening && !finishing && sessionHandle == session) {
+                        batch.clear()
+                        var total = 0
+                        while (batch.size < 5) {
+                            val next = queue.poll() ?: break
+                            batch.add(next)
+                            total += next.size
+                        }
+                        if (total == 0) break
+                        val merged = if (batch.size == 1) {
+                            batch[0]
+                        } else {
+                            FloatArray(total).also { dst ->
+                                var off = 0
+                                for (arr in batch) {
+                                    System.arraycopy(arr, 0, dst, off, arr.size)
+                                    off += arr.size
+                                }
+                            }
+                        }
+                        handleEvents(TinyAsr.nativeSessionPush(session, merged, merged.size))
+                    }
+                } finally {
+                    draining.set(false)
+                    if (listening && !finishing && sessionHandle == session && queue.isNotEmpty()) {
+                        scheduleDrain(session)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun handleEvents(json: String?) {
+        if (json.isNullOrEmpty() || json.length <= 2) return
+        try {
+            var changed = false
+            var preview: String? = null
+            Transcript.dispatch(
+                json,
+                object : Transcript.Sink {
+                    override fun commit(text: String) {
+                        Transcript.appendToken(committed, text)
+                        changed = true
+                    }
+
+                    override fun partial(text: String) {
+                        preview = text
+                    }
+
+                    override fun language(lang: String) = Unit
+                }
+            )
+            if (changed || preview != null) {
+                val textSnapshot = committed.toString()
+                val partialSnapshot = preview ?: ""
+                lastPartial = partialSnapshot
+                postUi {
+                    if (textSnapshot.isNotEmpty()) {
+                        textView.text = textSnapshot
+                    }
+                    partialView.text = partialSnapshot
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "speech activity bad events: $json", e)
+        }
+    }
+
+    private fun stopAndReturn() {
+        if (finishing) return
+        finishing = true
+        listening = false
+        doneBtn.isEnabled = false
+        cancelBtn.isEnabled = false
+        mic.stop()
+        pulseRings.setActive(false)
+        waveform.setActive(false)
+        statusView.setText(R.string.sr_finishing)
+
+        val session = sessionHandle
+        sessionHandle = 0L
+        if (session == 0L) {
+            finishWithText(committed.toString().trim())
+            return
+        }
+
+        Engine.get().submit(
+            packPath = null,
+            job = {
+                try {
+                    while (true) {
+                        val rem = queue.poll() ?: break
+                        handleEvents(TinyAsr.nativeSessionPush(session, rem, rem.size))
+                    }
+                    val pad = FloatArray(AudioDsp.LIVE_TAIL_SILENCE_SAMPLES)
+                    handleEvents(TinyAsr.nativeSessionPush(session, pad, pad.size))
+                    handleEvents(TinyAsr.nativeSessionFinish(session))
+                } finally {
+                    queue.clear()
+                    TinyAsr.nativeSessionFree(session)
+                }
+            },
+            callback = {
+                val finalText = committed.toString().trim().ifEmpty { lastPartial.trim() }
+                postUi { finishWithText(finalText) }
+            }
+        )
+    }
+
+    private fun finishWithText(text: String) {
+        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (text.isNotEmpty()) {
+            val out = Intent().apply {
+                putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf(text))
+                putExtra(RecognizerIntent.EXTRA_CONFIDENCE_SCORES, floatArrayOf(1f))
+            }
+            setResult(RESULT_OK, out)
+        } else {
+            setResult(RESULT_CANCELED)
+        }
+        finish()
+    }
+
+    private fun cancelAndClose() {
+        if (finishing) return
+        finishing = true
+        listening = false
+        cleanupSessionOnly()
+        setResult(RESULT_CANCELED)
+        finish()
+    }
+
+    private fun cleanupSessionOnly() {
+        mic.stop()
+        pulseRings.setActive(false)
+        waveform.setActive(false)
+        window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val session = sessionHandle
+        sessionHandle = 0L
+        if (session != 0L) {
+            Engine.get().submit(
+                packPath = null,
+                job = {
+                    queue.clear()
+                    TinyAsr.nativeSessionFree(session)
+                }
+            )
+        } else {
+            queue.clear()
+        }
+    }
+
+    private fun showErrorAndDisableDone(message: String) {
+        pulseRings.setActive(false)
+        waveform.setActive(false)
+        doneBtn.isEnabled = false
+        statusView.text = getString(R.string.error_prefix, message)
+        textView.text = getString(R.string.sr_setup_hint)
+        partialView.text = ""
+        partialView.visibility = View.GONE
+    }
+
+    private fun postUi(action: () -> Unit) {
+        ui.post {
+            if (!isDestroyed && !isFinishing) {
+                action()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        finishing = true
+        listening = false
+        cleanupSessionOnly()
+    }
+
+    companion object {
+        private const val TAG = "tinyasr"
+        private const val REQ_MIC = 2001
+    }
+}

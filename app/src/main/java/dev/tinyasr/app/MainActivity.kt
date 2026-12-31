@@ -18,13 +18,16 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.text.Html
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -53,7 +56,8 @@ class MainActivity : Activity() {
     private val langCodes = ArrayList<String>()
 
     private lateinit var rootScroll: View
-    private lateinit var contentColumn: View
+    private lateinit var contentColumn: ViewGroup
+    private lateinit var headerPulseRings: PulseRingsView
     private lateinit var statusDot: View
     private lateinit var crashCard: View
     private lateinit var crashSummary: TextView
@@ -177,9 +181,7 @@ class MainActivity : Activity() {
             }
         }
 
-        contentColumn.alpha = 0f
-        contentColumn.translationY = 12f
-        contentColumn.animate().alpha(1f).translationY(0f).setDuration(240L).start()
+        animateCardsEntrance()
 
         updateButtons()
         io.execute {
@@ -196,6 +198,7 @@ class MainActivity : Activity() {
     private fun bindViews() {
         rootScroll = findViewById(R.id.rootScroll)
         contentColumn = findViewById(R.id.contentColumn)
+        headerPulseRings = findViewById(R.id.headerPulseRings)
         statusDot = findViewById(R.id.statusDot)
         crashCard = findViewById(R.id.crashCard)
         crashSummary = findViewById(R.id.crashSummary)
@@ -255,9 +258,9 @@ class MainActivity : Activity() {
         importView.setOnClickListener { UiMotion.haptic(it); importModels() }
         managePacksBtn.setOnClickListener { UiMotion.haptic(it); showManageModelsDialog() }
         getModelsBtn.setOnClickListener { openModelsPage() }
-        saveView.setOnClickListener { UiMotion.haptic(it); saveText() }
-        shareView.setOnClickListener { UiMotion.haptic(it); shareText() }
-        copyView.setOnClickListener { UiMotion.haptic(it); copyResult() }
+        saveView.setOnClickListener { UiMotion.haptic(it); UiMotion.pop(it); saveText() }
+        shareView.setOnClickListener { UiMotion.haptic(it); UiMotion.pop(it); shareText() }
+        copyView.setOnClickListener { UiMotion.haptic(it); UiMotion.pop(it); copyResult() }
         clearBtn.setOnClickListener { UiMotion.haptic(it); clearTranscript() }
         cancelBtn.setOnClickListener {
             UiMotion.haptic(it)
@@ -538,7 +541,29 @@ class MainActivity : Activity() {
             lastDotColor = dotColor
             statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
         }
-        updateDotPulse(recorder.isRecording || live || transcribingFile)
+        val isBusySession = recorder.isRecording || live || transcribingFile
+        updateDotPulse(isBusySession)
+        headerPulseRings.setAccentColor(dotColor)
+        headerPulseRings.setActive(isBusySession)
+    }
+
+    private fun animateCardsEntrance() {
+        val slidePx = 14f * resources.displayMetrics.density
+        val interp = DecelerateInterpolator(1.8f)
+        val count = contentColumn.childCount
+        for (i in 0 until count) {
+            val child = contentColumn.getChildAt(i)
+            if (child.visibility != View.VISIBLE) continue
+            child.alpha = 0f
+            child.translationY = slidePx
+            child.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay((i * 35L).coerceAtMost(210L))
+                .setDuration(240L)
+                .setInterpolator(interp)
+                .start()
+        }
     }
 
     private fun updateDotPulse(active: Boolean) {
@@ -955,7 +980,7 @@ class MainActivity : Activity() {
         setWaveformActive(true)
         setBusy(true, getString(R.string.live_starting), cancellable = false)
         val wanted = selectedLang()
-        val liveBeam = prefs.beamMode().coerceAtMost(4)
+        val liveBeam = 0 // Greedy decode keeps real-time live captions instant & lag-free
 
         Engine.get().setThreads(prefs.threadCount())
         Engine.get().submit(
@@ -1069,7 +1094,7 @@ class MainActivity : Activity() {
 
     private fun stopLive(updateUi: Boolean) {
         val session = liveSession
-        val beam = prefs.beamMode().coerceAtMost(4)
+        val beam = 0
         live = false
         liveSession = 0L
         mic.stop()
@@ -1315,6 +1340,7 @@ class MainActivity : Activity() {
         metaView.text = meta
         statusView.setText(if (empty) R.string.status_nothing else R.string.status_done)
         updateWordCount()
+        if (!empty) UiMotion.fadeIn(outView)
         prefs.setLastResult(outView.text.toString(), meta)
         prefs.clearCrashState()
         setBusy(false, null)
@@ -1403,6 +1429,13 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            REQ_SPEECH_TEST -> {
+                val results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                val heard = results?.firstOrNull()?.trim().orEmpty()
+                if (heard.isNotEmpty()) {
+                    onResult(heard, getString(R.string.meta_voice_dialog))
+                }
+            }
         }
     }
 
@@ -1472,17 +1505,68 @@ class MainActivity : Activity() {
     }
 
     private fun openSttSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-            toast(R.string.stt_hint)
-        } catch (_: ActivityNotFoundException) {
+        val view = LayoutInflater.from(this).inflate(R.layout.dialog_voice_input, null)
+        val statusText = view.findViewById<TextView>(R.id.voiceCurrentStatus)
+        val testPickerBtn = view.findViewById<Button>(R.id.voiceTestPickerBtn)
+        val openSettingsBtn = view.findViewById<Button>(R.id.voiceOpenSettingsBtn)
+
+        val currentService = try {
+            Settings.Secure.getString(contentResolver, "voice_recognition_service")
+        } catch (_: Throwable) {
+            null
+        }
+        statusText.text = when {
+            currentService.isNullOrBlank() -> getString(R.string.voice_status_unknown)
+            currentService.startsWith(packageName) -> getString(R.string.voice_status_active)
+            else -> getString(R.string.voice_status_other, currentService.substringAfterLast('/'))
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.voice_dialog_title)
+            .setView(view)
+            .setNegativeButton(R.string.close, null)
+            .create()
+
+        UiMotion.attachPressScale(testPickerBtn)
+        UiMotion.attachPressScale(openSettingsBtn)
+
+        testPickerBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            dialog.dismiss()
             try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-                toast(R.string.stt_hint)
-            } catch (_: Throwable) {
-                fail(getString(R.string.stt_manual))
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedLang())
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.sr_default_prompt))
+                }
+                startActivityForResult(intent, REQ_SPEECH_TEST)
+            } catch (_: ActivityNotFoundException) {
+                toast(R.string.voice_picker_unavailable)
+            } catch (t: Throwable) {
+                fail(messageOf(t))
             }
         }
+
+        openSettingsBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            dialog.dismiss()
+            try {
+                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                toast(R.string.stt_hint)
+            } catch (_: ActivityNotFoundException) {
+                try {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                    toast(R.string.stt_hint)
+                } catch (_: Throwable) {
+                    fail(getString(R.string.stt_manual))
+                }
+            }
+        }
+
+        dialog.show()
     }
 
     // --- helpers ---
@@ -1643,6 +1727,7 @@ class MainActivity : Activity() {
         super.onDestroy()
         stopTimer()
         dotPulse?.cancel()
+        headerPulseRings.setActive(false)
         setWaveformActive(false)
         setKeepScreenOn(false)
         if (recorder.isRecording) recorder.stop()
@@ -1658,6 +1743,7 @@ class MainActivity : Activity() {
         private const val REQ_MIC_LIVE = 1005
         private const val REQ_IMPORT = 1003
         private const val REQ_SAVE = 1004
+        private const val REQ_SPEECH_TEST = 1006
         private const val HF_MODELS_URL = "https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models"
     }
 }

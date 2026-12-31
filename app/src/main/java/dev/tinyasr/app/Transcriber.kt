@@ -17,10 +17,10 @@ import java.util.concurrent.CancellationException
 /**
  * Studio-grade streaming whole-file transcription engine:
  *
- * - Constant-memory decoding (~2 MB peak heap even for 30-minute recordings).
+ * - Streaming constant-memory decoding (~2.5 MB peak heap even for 30-minute recordings).
  * - Blackman-windowed sinc anti-aliasing downsampler (44.1 / 48 kHz -> 16 kHz)
  *   so fricatives and consonants stay crisp with zero aliasing distortion.
- * - Single-pole DC blocker + optional soft speech gain enhancer for quiet memos.
+ * - Optional linear single-pole DC-offset filter (off by default).
  * - 320 ms trailing silence pad so final words/syllables are never cut off.
  * - Smart punctuation attachment (including Bengali danda `।`).
  *
@@ -33,7 +33,7 @@ object Transcriber {
     private const val MAX_SECONDS = 30 * 60
     private const val MAX_SAMPLES = MAX_SECONDS.toLong() * RATE
     private const val MAX_IDLE_LOOPS = 600
-    private const val PUSH_BLOCK = RATE * 4 // 4 s chunks keep memory tiny & throughput high
+    private const val PUSH_BLOCK = RATE * 10 // 10 s chunks (~640 KB) cut JNI overhead while staying light
     private const val CODEC_TIMEOUT_US = 2_000L
 
     data class Result(
@@ -55,7 +55,7 @@ object Transcriber {
         audio: File,
         lang: String,
         beam: Int = Prefs.DEFAULT_BEAM,
-        enhanceAudio: Boolean = true,
+        enhanceAudio: Boolean = false,
         isCancelled: () -> Boolean = { false },
         onProgress: ((pct: Int, partialText: String) -> Unit)? = null
     ): Result {
@@ -80,7 +80,6 @@ object Transcriber {
         var sawAnySample = false
 
         val dcBlocker = AudioDsp.DcBlocker(RATE)
-        val normalizer = if (enhanceAudio) AudioDsp.SoftGainNormalizer() else null
         val pushBuf = FloatArray(PUSH_BLOCK)
         var pushFill = 0
 
@@ -121,7 +120,6 @@ object Transcriber {
             if (isCancelled()) throw CancellationException("Transcription cancelled")
             if (enhanceAudio) {
                 dcBlocker.processInPlace(pushBuf, pushFill)
-                normalizer?.processInPlace(pushBuf, pushFill)
             }
             val tPush0 = System.nanoTime()
             TinyAsr.nativeFilePush(fh, pushBuf, 0, pushFill)

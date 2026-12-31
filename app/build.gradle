@@ -4,8 +4,8 @@ plugins {
 
 def tinyasrPrebuiltLib = file("src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a")
 def hasPrebuiltEngine = tinyasrPrebuiltLib.exists()
-def resolvedVersionCode = (project.findProperty('versionCode') ?: '12').toString().toInteger()
-def resolvedVersionName = (project.findProperty('versionName') ?: '3.5').toString()
+def resolvedVersionCode = (project.findProperty('versionCode') ?: '13').toString().toInteger()
+def resolvedVersionName = (project.findProperty('versionName') ?: '3.6').toString()
 
 android {
     namespace 'dev.tinyasr.app'

@@ -50,8 +50,8 @@ class Prefs(context: Context) {
         prefs.edit().putInt(KEY_THREADS, safe).apply()
     }
 
-    /** Studio Audio Enhance (DC blocker + anti-aliased resampling + soft speech gain boost). */
-    fun audioEnhance(): Boolean = prefs.getBoolean(KEY_AUDIO_ENHANCE, true)
+    /** Optional linear DC-offset filter (off by default so raw audio reaches the engine). */
+    fun audioEnhance(): Boolean = prefs.getBoolean(KEY_AUDIO_ENHANCE, false)
 
     fun setAudioEnhance(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUDIO_ENHANCE, enabled).apply()

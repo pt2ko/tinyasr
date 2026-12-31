@@ -2,15 +2,19 @@ package dev.tinyasr.app
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.view.View
 import kotlin.math.abs
 
 /**
  * Lightweight 120 Hz-friendly AMOLED audio waveform visualizer backed by real
- * microphone RMS levels. Zero per-frame allocations.
+ * microphone RMS levels, with a cached vertical gradient shader and subtle OLED
+ * glow halo. Zero per-frame allocations.
  */
 class WaveformView @JvmOverloads constructor(
     context: Context,
@@ -28,20 +32,23 @@ class WaveformView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
     private val rect = RectF()
+    private val glowRect = RectF()
     private val density = context.resources.displayMetrics.density
+    private var cachedShader: Shader? = null
 
     private val tick = object : Runnable {
         override fun run() {
-            if (!isShown) {
-                return
-            }
+            if (!isShown) return
             var moving = false
             for (i in 0 until barCount) {
                 val cur = levels[i]
                 val tgt = targetLevels[i]
                 val next = if (tgt > cur) {
-                    cur + (tgt - cur) * 0.42f
+                    cur + (tgt - cur) * 0.44f
                 } else {
                     cur + (tgt - cur) * 0.16f
                 }
@@ -56,7 +63,9 @@ class WaveformView @JvmOverloads constructor(
     }
 
     fun setAccentColor(color: Int) {
+        if (barColor == color) return
         barColor = color
+        rebuildShader(height)
         if (isShown) invalidate()
     }
 
@@ -90,6 +99,33 @@ class WaveformView @JvmOverloads constructor(
         targetLevels[mid] = shaped
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        rebuildShader(h)
+    }
+
+    private fun rebuildShader(h: Int) {
+        if (h <= 0) {
+            cachedShader = null
+            return
+        }
+        val peak = blendTowardWhite(barColor, 0.36f)
+        cachedShader = LinearGradient(
+            0f, paddingTop.toFloat(),
+            0f, (h - paddingBottom).toFloat(),
+            intArrayOf(peak, barColor, peak),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+    }
+
+    private fun blendTowardWhite(color: Int, factor: Float): Int {
+        val r = (Color.red(color) + (255 - Color.red(color)) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 - Color.green(color)) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 - Color.blue(color)) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE) {
@@ -107,18 +143,36 @@ class WaveformView @JvmOverloads constructor(
         if (w <= 0f || h <= 0f) return
 
         val slot = w / barCount
-        val barWidth = (slot * 0.54f).coerceAtLeast(2f * density).coerceAtMost(slot - 1.5f * density)
+        val barWidth = (slot * 0.52f).coerceAtLeast(2f * density).coerceAtMost(slot - 1.5f * density)
         val radius = barWidth / 2f
         val minBar = 3f * density
+        val glowPad = 1.6f * density
         val cy = paddingTop + h / 2f
 
         for (i in 0 until barCount) {
             val energy = levels[i].coerceIn(0f, 1f)
             val barH = minBar + (h - minBar) * energy
             val left = paddingLeft + i * slot + (slot - barWidth) / 2f
-            rect.set(left, cy - barH / 2f, left + barWidth, cy + barH / 2f)
-            paint.color = if (energy > 0.04f) barColor else idleColor
-            paint.alpha = if (energy > 0.04f) (135 + (energy * 120).toInt()).coerceIn(0, 255) else 120
+            val top = cy - barH / 2f
+            val bottom = cy + barH / 2f
+
+            if (energy > 0.14f) {
+                glowRect.set(left - glowPad, top - glowPad, left + barWidth + glowPad, bottom + glowPad)
+                glowPaint.color = barColor
+                glowPaint.alpha = (energy * 52f).toInt().coerceIn(0, 52)
+                canvas.drawRoundRect(glowRect, radius + glowPad, radius + glowPad, glowPaint)
+            }
+
+            rect.set(left, top, left + barWidth, bottom)
+            if (energy > 0.04f) {
+                paint.shader = cachedShader
+                paint.color = barColor
+                paint.alpha = (150 + (energy * 105f).toInt()).coerceIn(0, 255)
+            } else {
+                paint.shader = null
+                paint.color = idleColor
+                paint.alpha = 115
+            }
             canvas.drawRoundRect(rect, radius, radius, paint)
         }
     }

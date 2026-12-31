@@ -5,18 +5,15 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Pure Kotlin, zero-allocation-per-sample speech DSP utilities designed to
- * improve ASR accuracy dramatically on real-world phone recordings:
+ * Pure Kotlin, zero-allocation-per-sample speech DSP utilities:
  *
- * - [DcBlocker]: removes microphone DC offset and sub-bass rumble (~15-35 Hz).
+ * - [DcBlocker]: linear single-pole high-pass filter removing microphone DC offset
+ *   and sub-bass rumble (~15-35 Hz) without pumping background noise.
  * - [AntiAliasingResampler]: Blackman-windowed sinc low-pass FIR downsampler
  *   preventing aliasing fold-back of sibilants (`s`, `sh`, `t`, `k`, etc.) when
  *   converting 44.1 / 48 kHz audio down to 16 kHz for Zipformer / Zapformer.
- * - [SoftGainNormalizer]: gentle, clipping-safe speech level enhancer for quiet
- *   or distant voice memos while leaving silence/noise floors untouched.
  */
 object AudioDsp {
 
@@ -200,53 +197,4 @@ object AudioDsp {
         }
     }
 
-    /**
-     * Gentle adaptive speech normalizer:
-     * - Leaves already well-leveled audio untouched (~1.0× gain).
-     * - Smoothly boosts quiet recordings (target speech RMS ~0.12, max gain 3.5×).
-     * - Ignores silence / faint room tone (RMS < 0.004) so noise isn't pumped up.
-     * - Soft-clips peaks below `0.95` to prevent distortion.
-     */
-    class SoftGainNormalizer {
-        private var currentGain = 1.0f
-
-        fun processInPlace(samples: FloatArray, count: Int) {
-            if (count <= 0) return
-            var sumSq = 0.0
-            var peak = 0f
-            for (i in 0 until count) {
-                val v = samples[i]
-                sumSq += v * v
-                val a = if (v < 0f) -v else v
-                if (a > peak) peak = a
-            }
-            val rms = sqrt(sumSq / count).toFloat()
-            val desired = when {
-                rms < 0.004f -> currentGain // silence/noise floor: hold gain
-                peak > 0.85f -> min(1.0f, 0.90f / peak) // already loud: gently protect headroom
-                else -> {
-                    val target = (0.12f / rms).coerceIn(0.85f, 3.5f)
-                    val peakSafe = if (peak > 1e-4f) 0.90f / peak else target
-                    min(target, peakSafe)
-                }
-            }
-            // Smooth attack / slower release so loudness stays natural across sentences.
-            val targetGain = desired.coerceIn(0.6f, 3.5f)
-            val step = if (targetGain < currentGain) 0.45f else 0.18f
-            val g0 = currentGain
-            val g1 = g0 + (targetGain - g0) * step
-            val dg = (g1 - g0) / count
-            var g = g0
-            for (i in 0 until count) {
-                val v = samples[i] * g
-                samples[i] = when {
-                    v > 0.95f -> 0.95f
-                    v < -0.95f -> -0.95f
-                    else -> v
-                }
-                g += dg
-            }
-            currentGain = g1
-        }
-    }
 }

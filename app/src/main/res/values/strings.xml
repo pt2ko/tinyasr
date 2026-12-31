@@ -13,11 +13,11 @@
     <string name="label_language">Language</string>
     <string name="label_decoding">Decoding mode</string>
     <string name="label_threads">CPU threads</string>
-    <string name="label_enhance">Audio enhance</string>
+    <string name="label_enhance">DC filter</string>
     <string name="enhance_on">ON</string>
     <string name="enhance_off">OFF</string>
-    <string name="enhance_hint_on">DC filter · anti-alias resample · quiet voice boost</string>
-    <string name="enhance_hint_off">Raw audio signal passed directly to engine</string>
+    <string name="enhance_hint_on">Linear DC-offset removal active (anti-alias resampling always on)</string>
+    <string name="enhance_hint_off">Recommended · unaltered linear audio (anti-alias resampling always on)</string>
 
     <!-- engine tuning segments -->
     <string name="beam_fast">Fast</string>
@@ -135,10 +135,29 @@
     <string name="how_it_works">About</string>
     <string name="about_text">
         <b>Engine</b> — upstream <b>dkaraush/tinyasr</b> INT4 engine compiled with full release LTO, <b>-O3</b> JNI bridge, and ARM64 NEON / dotprod / i8mm acceleration. Supports Zapformer (arch=1), Zipformer2, TZF1–TZF7+ packs (including Bengali <b>gu-bn-pa-si-or-as.tzf.gz</b>, English, Arabic), and Silero VAD v5/v6.\n\n
-        <b>Studio Audio DSP</b> — Blackman windowed-sinc anti-aliased resampling preserves consonants from 44.1/48 kHz recordings; DC filtering, quiet-voice normalization, trailing silence padding, smart punctuation (including Bengali ।), and zero-drop Live batching boost accuracy without lag.\n\n
+        <b>Proven accuracy &amp; speed</b> — Blackman windowed-sinc anti-aliased resampling preserves consonants from 44.1/48 kHz recordings; unaltered linear audio by default (optional DC-offset filter), 10 s streaming file chunks, greedy zero-lag Live &amp; dictation decoding, trailing silence padding, and smart punctuation (including Bengali ।).\n\n
+        <b>Voice input</b> — supports both Android\'s standard voice-to-text dialog (<b>RECOGNIZE_SPEECH</b>) and system speech service. Tap <b>Voice input</b> to see live status and pick tinyasr.\n\n
         <b>One-by-one removal</b> — tap <b>Manage</b> to inspect storage and delete individual models without affecting the rest.\n\n
         Zero network permission inside this app. Audio and transcripts stay on your device.
     </string>
-    <string name="stt_hint">Choose tinyasr in the list. Being installed is not enough — it has to be selected.</string>
-    <string name="stt_manual">Open Settings → System → Languages → Speech and choose tinyasr</string>
+    <string name="stt_hint">Open Voice input in Settings to select tinyasr as the system engine.</string>
+    <string name="stt_manual">Open Settings → Apps → Choose default apps → Digital assistant app → Voice input</string>
+
+    <!-- voice input setup dialog -->
+    <string name="voice_dialog_title">Voice input setup</string>
+    <string name="voice_status_active">System speech engine: tinyasr is active.</string>
+    <string name="voice_status_other">System speech engine: %1$s</string>
+    <string name="voice_status_unknown">System speech engine: not readable on this device.</string>
+    <string name="voice_dialog_explain">Apps can use tinyasr in two ways: the standard voice-to-text popup (pick tinyasr → Always in the chooser below) or the system speech recognition service in Settings.</string>
+    <string name="voice_btn_test_picker">Test / choose voice-to-text dialog</string>
+    <string name="voice_btn_open_settings">Open speech &amp; assistant settings</string>
+    <string name="voice_oneui_note">On Samsung One UI 7, system settings opens the Digital assistant screen. Tap Voice input there, or go to Settings → General management → Keyboard list and default.</string>
+    <string name="voice_picker_unavailable">No voice input handler available</string>
+    <string name="meta_voice_dialog">voice dialog · greedy</string>
+
+    <!-- speech recognize dialog activity -->
+    <string name="sr_default_prompt">Speak now (offline)</string>
+    <string name="sr_done">Done</string>
+    <string name="sr_finishing">Finishing…</string>
+    <string name="sr_setup_hint">Open tinyasr first to make sure silero_vad and a language pack are installed.</string>
 </resources>

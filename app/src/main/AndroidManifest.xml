@@ -64,6 +64,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Standard voice-to-text dialog so users can pick tinyasr ("Always" / "Just once"). -->
+        <activity
+            android:name=".SpeechRecognizeActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|density"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/VoiceDialogTheme">
+            <intent-filter>
+                <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- System-wide speech recognition ("Use as phone speech engine"). -->
         <service
             android:name=".TinyAsrRecognitionService"

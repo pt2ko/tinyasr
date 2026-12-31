@@ -82,7 +82,7 @@ class TinyAsrRecognitionService : RecognitionService() {
 
                 val effectiveLang = requestedLang.ifEmpty { prefs.choiceFor(pack) ?: "" }
                 val chosen = resolveLanguage(models, effectiveLang)
-                val beam = prefs.beamMode().coerceAtMost(4)
+                val beam = 0 // Greedy decode keeps real-time system dictation lag-free
                 callback.readyForSpeech(Bundle())
                 callback.beginningOfSpeech()
 
@@ -189,8 +189,7 @@ class TinyAsrRecognitionService : RecognitionService() {
                     json,
                     object : Transcript.Sink {
                         override fun commit(text: String) {
-                            if (committed.isNotEmpty()) committed.append(' ')
-                            committed.append(text)
+                            Transcript.appendToken(committed, text)
                             changed = true
                         }
 
