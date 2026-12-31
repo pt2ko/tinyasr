@@ -1,7 +1,5 @@
 package dev.tinyasr.app;
 
-import java.nio.ByteBuffer;
-
 /**
  * JNI bindings of the tinyasr C API.
  *
@@ -96,13 +94,5 @@ public final class TinyAsr {
             return 0;
         }
         return nativeLoadPaths(modelPath, vadPath, 0);
-    }
-
-    /** Convenience that keeps the buffers alive as long as they are needed. */
-    public static long load(ByteBuffer model, ByteBuffer vad, int threads) {
-        if (!NATIVE_LOADED) {
-            return 0;
-        }
-        return nativeLoadPaths(null, null, threads);
     }
 }

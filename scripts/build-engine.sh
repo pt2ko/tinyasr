@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds tinyasr (https://github.com/dkaraush/tinyasr, GPL-3.0-or-later) for
-# Android arm64 and stages the static library, header and model packs.
+# Android arm64-v8a and stages libtinyasr.a for Gradle/CMake.
 #
-# Needs: git, gzip, rustup, and the Android NDK (only for the final .so, which
+# Needs: git, rustup, and the Android NDK (only for the final .so, which
 # Gradle builds through CMake).
 set -euo pipefail
 
@@ -28,12 +28,4 @@ cargo build --manifest-path "$src/Cargo.toml" --release --features c-api --targe
 mkdir -p "$out"
 cp "$src/target/aarch64-linux-android/release/libtinyasr.a" "$out/libtinyasr.a"
 
-# Model packs (uncompressed .tzf + Silero VAD) for the "full" flavor.
-assets="$root/app/src/full/assets/models"
-mkdir -p "$assets"
-gzip -dc "$src/models/en-fa.tzf.gz" > "$assets/en-fa.tzf"
-gzip -dc "$src/models/en-ru-uk.tzf.gz" > "$assets/en-ru-uk.tzf"
-gzip -dc "$src/models/silero_vad.onnx.gz" > "$assets/silero_vad.onnx"
-
 echo "tinyasr $REV ready: $out/libtinyasr.a"
-echo "models ready: $assets"

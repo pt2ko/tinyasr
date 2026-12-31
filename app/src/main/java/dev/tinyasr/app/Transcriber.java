@@ -1,6 +1,5 @@
 package dev.tinyasr.app;
 
-import android.content.Context;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -111,12 +110,6 @@ public final class Transcriber {
      * Anything the platform can decode to 16 kHz mono float. MediaExtractor
      * handles the container and MediaCodec the codec; WAV is read directly.
      */
-    /** The sniffed input format; everything is converted to 16 kHz mono float. */
-    private static final class Format {
-        int sampleRate = RATE;
-        boolean isFloat;
-    }
-
     public static float[] decode(File audio) throws Exception {
         byte[] head = new byte[12];
         try (FileInputStream in = new FileInputStream(audio)) {

@@ -50,17 +50,4 @@ public final class ShareFiles {
             return null;
         }
     }
-
-    private static boolean isInside(File root, File dir) {
-        if (root == null || dir == null) {
-            return false;
-        }
-        try {
-            String r = root.getCanonicalPath();
-            String d = dir.getCanonicalPath();
-            return d.equals(r) || d.startsWith(r + File.separator);
-        } catch (Exception e) {
-            return false;
-        }
-    }
 }

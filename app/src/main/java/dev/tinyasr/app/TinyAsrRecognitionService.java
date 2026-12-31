@@ -1,6 +1,5 @@
 package dev.tinyasr.app;
 
-import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -238,11 +237,5 @@ public class TinyAsrRecognitionService extends RecognitionService {
     private File firstPack() {
         List<File> packs = ModelStore.packs(this);
         return packs.isEmpty() ? null : packs.get(0);
-    }
-
-    /** Convenience used by MainActivity to describe the current selection. */
-    public static String describe(Context context) {
-        List<File> packs = ModelStore.packs(context);
-        return packs.isEmpty() ? "no packs" : packs.get(0).getName();
     }
 }

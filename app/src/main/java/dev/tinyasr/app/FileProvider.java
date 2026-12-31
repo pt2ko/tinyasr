@@ -23,7 +23,7 @@ import java.util.List;
  * A tiny stand-in for {@code androidx.core.content.FileProvider} — the project
  * deliberately has no AndroidX.
  *
- * Layout (see {@code res/xml/file_paths.xml}):
+ * Layout:
  *   {@code <package>.files}     → filesDir
  *   {@code <package>.cache}     → cacheDir
  *   {@code <package>.external}  → external files dir
