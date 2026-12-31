@@ -1,0 +1,1149 @@
+package dev.tinyasr.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.text.method.LinkMovementMethod
+import android.util.Log
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.ProgressBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+class MainActivity : Activity() {
+
+    private val io = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    private val recorder = WavRecorder()
+    private val mic = MicCapture()
+    private val packFiles = ArrayList<File>()
+
+    private lateinit var rootScroll: View
+    private lateinit var contentColumn: View
+    private lateinit var statusDot: View
+    private lateinit var crashCard: View
+    private lateinit var crashSummary: TextView
+    private lateinit var copyCrashBtn: Button
+    private lateinit var dismissCrashBtn: Button
+    private lateinit var engineBadge: TextView
+    private lateinit var vadBadge: TextView
+    private lateinit var packBadge: TextView
+    private lateinit var lidBadge: TextView
+    private lateinit var parBadge: TextView
+    private lateinit var wordCountView: TextView
+    private lateinit var packView: Spinner
+    private lateinit var langView: Spinner
+    private lateinit var pickView: Button
+    private lateinit var recView: Button
+    private lateinit var liveView: Button
+    private lateinit var importView: Button
+    private lateinit var saveView: Button
+    private lateinit var shareView: Button
+    private lateinit var copyView: Button
+    private lateinit var sttView: Button
+    private lateinit var removeView: Button
+    private lateinit var logView: Button
+    private lateinit var enableView: Button
+    private lateinit var progress: ProgressBar
+    private lateinit var levelMeter: ProgressBar
+    private lateinit var statusView: TextView
+    private lateinit var outView: TextView
+    private lateinit var partialView: TextView
+    private lateinit var metaView: TextView
+    private lateinit var hintView: TextView
+
+    @Volatile
+    private var live = false
+
+    @Volatile
+    private var liveSession = 0L
+
+    private val liveCommitted = StringBuilder()
+    private val liveQueued = AtomicInteger()
+
+    private lateinit var prefs: Prefs
+    private var lastCrashTrace: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Always set content BEFORE touching WindowInsetsController on Android 15 / One UI 7.
+        setContentView(R.layout.activity_main)
+        configureAmoledEdgeToEdge()
+
+        prefs = Prefs(this)
+        bindViews()
+        applySystemInsets()
+        showLastCrashIfPresent()
+
+        val last = prefs.lastText()
+        outView.text = last.ifEmpty { getString(R.string.empty_state) }
+        metaView.text = prefs.lastMeta()
+        updateWordCount()
+
+        prefs.takeInflight()?.let { inflight ->
+            val crashes = prefs.bumpCrash(inflight)
+            prefs.setSafeMode(crashes >= 2)
+            ModelStore.log(this, "previous run died during: $inflight")
+        }
+
+        wireActions()
+        hintView.movementMethod = LinkMovementMethod.getInstance()
+
+        when {
+            prefs.safeMode() -> {
+                statusView.setText(R.string.safe_mode_status)
+                enableView.visibility = View.VISIBLE
+            }
+            prefs.lastCrash() != null -> {
+                statusView.text = getString(R.string.crashed_before, prefs.lastCrash())
+            }
+        }
+
+        // Subtle One UI entrance fade.
+        contentColumn.alpha = 0f
+        contentColumn.animate().alpha(1f).setDuration(220L).start()
+
+        updateButtons()
+        io.execute {
+            try {
+                ModelStore.installBundled(this)
+            } catch (t: Throwable) {
+                Log.e(TAG, "bundled model install failed", t)
+            }
+            postUi(::refreshModels)
+        }
+        handleShareIntent(intent)
+    }
+
+    private fun bindViews() {
+        rootScroll = findViewById(R.id.rootScroll)
+        contentColumn = findViewById(R.id.contentColumn)
+        statusDot = findViewById(R.id.statusDot)
+        crashCard = findViewById(R.id.crashCard)
+        crashSummary = findViewById(R.id.crashSummary)
+        copyCrashBtn = findViewById(R.id.copyCrashBtn)
+        dismissCrashBtn = findViewById(R.id.dismissCrashBtn)
+        engineBadge = findViewById(R.id.engineBadge)
+        vadBadge = findViewById(R.id.vadBadge)
+        packBadge = findViewById(R.id.packBadge)
+        lidBadge = findViewById(R.id.lidBadge)
+        parBadge = findViewById(R.id.parBadge)
+        wordCountView = findViewById(R.id.wordCount)
+        packView = findViewById(R.id.pack)
+        langView = findViewById(R.id.lang)
+        pickView = findViewById(R.id.pick)
+        recView = findViewById(R.id.rec)
+        liveView = findViewById(R.id.live)
+        importView = findViewById(R.id.importBtn)
+        saveView = findViewById(R.id.saveBtn)
+        shareView = findViewById(R.id.shareBtn)
+        copyView = findViewById(R.id.copy)
+        sttView = findViewById(R.id.sttBtn)
+        removeView = findViewById(R.id.removeBtn)
+        logView = findViewById(R.id.logBtn)
+        enableView = findViewById(R.id.enableBtn)
+        progress = findViewById(R.id.prog)
+        levelMeter = findViewById(R.id.levelMeter)
+        statusView = findViewById(R.id.status)
+        outView = findViewById(R.id.out)
+        partialView = findViewById(R.id.partial)
+        metaView = findViewById(R.id.meta)
+        hintView = findViewById(R.id.hint)
+    }
+
+    private fun wireActions() {
+        pickView.setOnClickListener { pickAudio() }
+        recView.setOnClickListener { toggleRecording() }
+        liveView.setOnClickListener { toggleLive() }
+        importView.setOnClickListener { importModels() }
+        saveView.setOnClickListener { saveText() }
+        shareView.setOnClickListener { shareText() }
+        copyView.setOnClickListener { copyResult() }
+        logView.setOnClickListener { copyLog() }
+        removeView.setOnClickListener { confirmRemoveModels() }
+        enableView.setOnClickListener { enableModels() }
+        sttView.setOnClickListener { openSttSettings() }
+        copyCrashBtn.setOnClickListener { copyCrashTrace() }
+        dismissCrashBtn.setOnClickListener {
+            TinyAsrApp.clearLastCrash(this)
+            lastCrashTrace = null
+            crashCard.visibility = View.GONE
+        }
+
+        packView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (position in packFiles.indices) {
+                    val chosen = packFiles[position]
+                    showLanguagesFor(chosen)
+                    updateCompatibilityStatus(chosen)
+                }
+            }
+        }
+    }
+
+    private fun configureAmoledEdgeToEdge() {
+        try {
+            val win = window ?: return
+            win.setDecorFitsSystemWindows(false)
+            val decor = win.decorView
+            applyDarkBarIcons(decor)
+            decor.post {
+                if (!isDestroyed) applyDarkBarIcons(decor)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "edge-to-edge setup skipped", t)
+        }
+    }
+
+    private fun applyDarkBarIcons(decor: View) {
+        try {
+            decor.windowInsetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        } catch (_: Throwable) {
+            // Guard against vendor WindowInsetsController quirks.
+        }
+    }
+
+    private fun applySystemInsets() {
+        val baseLeft = contentColumn.paddingLeft
+        val baseTop = contentColumn.paddingTop
+        val baseRight = contentColumn.paddingRight
+        val baseBottom = contentColumn.paddingBottom
+
+        rootScroll.setOnApplyWindowInsetsListener { _, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or
+                    WindowInsets.Type.ime()
+            )
+            contentColumn.setPadding(
+                baseLeft + insets.left,
+                baseTop + insets.top,
+                baseRight + insets.right,
+                baseBottom + insets.bottom
+            )
+            WindowInsets.CONSUMED
+        }
+        rootScroll.requestApplyInsets()
+    }
+
+    private fun showLastCrashIfPresent() {
+        val trace = TinyAsrApp.readLastCrash(this)?.trim()
+        lastCrashTrace = trace
+        if (!trace.isNullOrEmpty()) {
+            crashSummary.text = trace
+            crashCard.visibility = View.VISIBLE
+        } else {
+            crashCard.visibility = View.GONE
+        }
+    }
+
+    private fun copyCrashTrace() {
+        val trace = lastCrashTrace ?: return
+        if (trace.isNotEmpty() && copyToClipboard("tinyasr crash", trace)) {
+            toast(R.string.crash_copied)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    // --- model management ---
+
+    private fun refreshModels() {
+        val previousName = selectedPack()?.name
+        val packs = ModelStore.packs(this)
+        packFiles.clear()
+        packFiles.addAll(packs)
+
+        val labels = packs.map { f ->
+            val ver = ModelStore.tzfVersion(f)
+            val tag = if (ver > 0) "TZF$ver · " else ""
+            String.format(Locale.US, "%s  (%s%.1f MB)", f.name, tag, f.length() / 1048576.0)
+        }
+        val restoreIndex = packs.indexOfFirst { it.name == previousName }.coerceAtLeast(0)
+
+        packView.adapter = makeSpinnerAdapter(labels)
+        if (packs.isNotEmpty()) {
+            packView.setSelection(restoreIndex)
+        }
+
+        val engineReady = TinyAsr.isAvailable
+        val vadReady = ModelStore.hasVad(this)
+        val lidReady = ModelStore.hasLid(this)
+        val parReady = ModelStore.hasPar(this)
+        updateStatusBadges(engineReady, vadReady, packs.size, lidReady, parReady)
+
+        if (packs.isEmpty()) {
+            langView.adapter = makeSpinnerAdapter(emptyList())
+            statusView.setText(if (vadReady) R.string.status_no_packs else R.string.status_no_models)
+            updateButtons()
+            return
+        }
+
+        val activePack = packs[restoreIndex]
+        showLanguagesFor(activePack)
+        updateCompatibilityStatus(activePack)
+        updateButtons()
+    }
+
+    private fun updateCompatibilityStatus(pack: File) {
+        if (live || recorder.isRecording || progress.visibility == View.VISIBLE) return
+        val engineReady = TinyAsr.isAvailable
+        val vadReady = ModelStore.hasVad(this)
+        val packVer = ModelStore.tzfVersion(pack)
+        val engVer = TinyAsr.versionOrZero()
+
+        statusView.text = when {
+            !vadReady -> getString(R.string.status_no_vad)
+            !engineReady -> getString(R.string.status_engine_missing)
+            packVer > 0 && engVer > 0 && packVer > engVer ->
+                getString(R.string.status_tzf_mismatch, pack.name, packVer, engVer)
+            else -> ModelStore.describe(this)
+        }
+    }
+
+    private fun updateStatusBadges(
+        engineReady: Boolean,
+        vadReady: Boolean,
+        packCount: Int,
+        lidReady: Boolean,
+        parReady: Boolean
+    ) {
+        engineBadge.setText(if (engineReady) R.string.badge_engine_ok else R.string.badge_engine_missing)
+        engineBadge.setBackgroundResource(if (engineReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_warn)
+        engineBadge.setTextColor(getColor(if (engineReady) R.color.accent_live else R.color.accent_warn))
+
+        vadBadge.setText(if (vadReady) R.string.badge_vad_ok else R.string.badge_vad_missing)
+        vadBadge.setBackgroundResource(if (vadReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_warn)
+        vadBadge.setTextColor(getColor(if (vadReady) R.color.accent_live else R.color.accent_warn))
+
+        if (packCount == 0) {
+            packBadge.setText(R.string.badge_packs_none)
+            packBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
+            packBadge.setTextColor(getColor(R.color.on_surface_muted))
+        } else {
+            packBadge.text = resources.getQuantityString(R.plurals.badge_packs_count, packCount, packCount)
+            packBadge.setBackgroundResource(R.drawable.bg_pill_brand)
+            packBadge.setTextColor(getColor(R.color.brand_bright))
+        }
+
+        lidBadge.setText(if (lidReady) R.string.badge_lid_ok else R.string.badge_lid_missing)
+        lidBadge.setBackgroundResource(if (lidReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_neutral)
+        lidBadge.setTextColor(getColor(if (lidReady) R.color.accent_live else R.color.on_surface_subtle))
+
+        parBadge.setText(if (parReady) R.string.badge_par_ok else R.string.badge_par_missing)
+        parBadge.setBackgroundResource(if (parReady) R.drawable.bg_pill_ok else R.drawable.bg_pill_neutral)
+        parBadge.setTextColor(getColor(if (parReady) R.color.accent_live else R.color.on_surface_subtle))
+
+        val dotColor = when {
+            recorder.isRecording -> getColor(R.color.accent_record)
+            live || (engineReady && vadReady && packCount > 0) -> getColor(R.color.accent_live)
+            else -> getColor(R.color.accent_warn)
+        }
+        statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+    }
+
+    private fun updateWordCount() {
+        if (hasNoResult()) {
+            wordCountView.visibility = View.GONE
+            return
+        }
+        val text = outView.text.toString().trim()
+        val count = if (text.isEmpty()) 0 else text.split(Regex("\\s+")).size
+        if (count == 0) {
+            wordCountView.visibility = View.GONE
+        } else {
+            wordCountView.text = resources.getQuantityString(R.plurals.word_count, count, count)
+            wordCountView.visibility = View.VISIBLE
+        }
+    }
+
+    private fun makeSpinnerAdapter(items: List<String>): ArrayAdapter<String> =
+        ArrayAdapter(this, R.layout.item_spinner, items).apply {
+            setDropDownViewResource(R.layout.item_spinner_dropdown)
+        }
+
+    private fun showLanguagesFor(pack: File) {
+        val codes = ArrayList<String>()
+        val cached = prefs.langsFor(pack)
+        if (cached.isNotEmpty()) {
+            cached.split(',').forEach { raw ->
+                val c = raw.trim()
+                if (c.isNotEmpty() && c !in codes) codes.add(c)
+            }
+        }
+        if (codes.isEmpty()) {
+            ModelStore.readLanguages(pack).forEach { c ->
+                if (c.isNotEmpty() && c !in codes) codes.add(c)
+            }
+        }
+        if (codes.isEmpty()) {
+            val stem = pack.name.substringBeforeLast('.')
+            stem.split('-', ',', '.').forEach { token ->
+                val t = token.trim().lowercase(Locale.ROOT)
+                if (t.length in 2..12 && t.matches(Regex("[a-z_]+")) && t !in codes) {
+                    codes.add(t)
+                }
+            }
+        }
+        if (codes.isEmpty()) {
+            codes.add("en")
+        }
+
+        val items = ArrayList<String>(codes.size + 1).apply {
+            add(AUTO)
+            addAll(codes)
+        }
+        langView.adapter = makeSpinnerAdapter(items)
+
+        val saved = prefs.choiceFor(pack)
+        if (saved != null) {
+            val idx = items.indexOfFirst { it.equals(saved, ignoreCase = true) }
+            if (idx >= 0) {
+                langView.setSelection(idx)
+                return
+            }
+        }
+        if (items.size > 1) {
+            langView.setSelection(1)
+        }
+    }
+
+    private fun confirmRemoveModels() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.remove_models)
+            .setMessage(R.string.remove_models_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.remove) { _, _ ->
+                Engine.get().unload()
+                ModelStore.clear(this)
+                prefs.clearCrashState()
+                enableView.visibility = View.GONE
+                refreshModels()
+                toast(R.string.models_removed)
+            }
+            .show()
+    }
+
+    private fun enableModels() {
+        prefs.clearCrashState()
+        enableView.visibility = View.GONE
+        statusView.setText(R.string.models_enabled)
+        updateButtons()
+    }
+
+    private fun importModels() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivityForResult(intent, REQ_IMPORT)
+        } catch (t: Throwable) {
+            fail(messageOf(t))
+        }
+    }
+
+    private fun importUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        setBusy(true, getString(R.string.importing, uris.size))
+        io.execute {
+            var ok = 0
+            var lastName: String? = null
+            var error: String? = null
+            for (uri in uris) {
+                try {
+                    val file = ModelStore.importUri(this, uri)
+                    lastName = file.name
+                    ModelStore.log(this, "imported ${file.name} ${file.length()}")
+                    ok++
+                } catch (t: Throwable) {
+                    Log.e(TAG, "import failed: $uri", t)
+                    error = messageOf(t)
+                    ModelStore.log(this, "import failed: $error")
+                }
+            }
+            val imported = ok
+            val name = lastName
+            val err = error
+            postUi {
+                refreshModels()
+                val summary = when {
+                    imported > 0 && err == null -> {
+                        getString(R.string.imported, imported) +
+                            if (imported == 1 && name != null) " · $name" else ""
+                    }
+                    imported > 0 -> "${getString(R.string.imported, imported)} · $err"
+                    else -> getString(R.string.error_prefix, err ?: "import failed")
+                }
+                setBusy(false, summary)
+                Toast.makeText(
+                    this,
+                    summary,
+                    if (err != null) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    // --- audio input ---
+
+    private fun pickAudio() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "audio/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivityForResult(intent, REQ_PICK)
+        } catch (t: Throwable) {
+            fail(messageOf(t))
+        }
+    }
+
+    private fun toggleRecording() {
+        if (recorder.isRecording) {
+            val wav = recorder.stop()
+            updateButtons()
+            if (wav != null && wav.length() > 44L) {
+                transcribe(wav)
+            } else {
+                setBusy(false, getString(R.string.recording_empty))
+            }
+            return
+        }
+        if (!hasMic()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            return
+        }
+        startRecording()
+    }
+
+    private fun startRecording() {
+        try {
+            recorder.start(File(cacheDir, "rec.wav"))
+            outView.text = ""
+            partialView.text = ""
+            metaView.text = ""
+            updateWordCount()
+            statusView.setText(R.string.recording)
+            updateButtons()
+        } catch (t: Throwable) {
+            Log.e(TAG, "record failed", t)
+            fail(messageOf(t))
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        when (requestCode) {
+            REQ_MIC_LIVE -> if (granted) startLive() else fail(getString(R.string.mic_denied))
+            REQ_MIC -> if (granted) startRecording() else fail(getString(R.string.mic_denied))
+        }
+    }
+
+    // --- live streaming ---
+
+    private fun toggleLive() {
+        if (live) {
+            stopLive(updateUi = true)
+            return
+        }
+        if (!hasMic()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_LIVE)
+            return
+        }
+        startLive()
+    }
+
+    private fun startLive() {
+        if (!TinyAsr.isAvailable) {
+            fail(TinyAsr.unavailableReason ?: getString(R.string.status_engine_missing))
+            return
+        }
+        val pack = selectedPack()
+        if (pack == null || prefs.safeMode()) {
+            fail(getString(if (prefs.safeMode()) R.string.err_safe_mode else R.string.err_no_pack))
+            return
+        }
+
+        outView.text = ""
+        partialView.text = ""
+        metaView.text = ""
+        updateWordCount()
+        liveCommitted.setLength(0)
+        live = true
+        levelMeter.progress = 0
+        levelMeter.visibility = View.VISIBLE
+        setBusy(true, getString(R.string.live_starting))
+        val wanted = selectedLang()
+
+        Engine.get().submit(
+            packPath = pack.absolutePath,
+            job = { handle ->
+                val langs = recognizeLangs(wanted, handle.langs)
+                persistLang(pack, wanted, handle.langs)
+                TinyAsr.nativePinFast()
+                val startLang = if (AUTO_CODE == wanted) null else wanted
+                val session = TinyAsr.nativeSessionNew(handle.models, langs, startLang, 0)
+                liveSession = session
+                if (session == 0L) {
+                    live = false
+                    throw IllegalStateException(getString(R.string.err_session))
+                }
+                postUi {
+                    if (!live) return@postUi
+                    statusView.text = getString(
+                        R.string.live_running,
+                        if (AUTO_CODE == wanted) getString(R.string.live_detecting) else wanted
+                    )
+                    updateLiveText()
+                    try {
+                        mic.start(::onLiveChunk)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "mic failed", t)
+                        fail(messageOf(t))
+                        stopLive(updateUi = true)
+                    }
+                    updateButtons()
+                }
+            },
+            callback = { error ->
+                if (error != null && live) {
+                    live = false
+                    liveSession = 0L
+                    postUi {
+                        levelMeter.visibility = View.GONE
+                        fail(error)
+                    }
+                }
+            }
+        )
+        updateButtons()
+    }
+
+    private fun onLiveChunk(pcm: ByteArray, length: Int, level: Float) {
+        val session = liveSession
+        if (!live || session == 0L) return
+
+        val meterValue = (level * 100f).toInt().coerceIn(0, 100)
+        postUi {
+            if (live) levelMeter.progress = meterValue
+        }
+
+        if (liveQueued.get() > 8) return
+        liveQueued.incrementAndGet()
+        val samples = Engine.pcm16ToFloat(pcm, length)
+
+        // Pass packPath = null to reuse the already-loaded resident model safely.
+        Engine.get().submit(
+            packPath = null,
+            job = {
+                if (!live || liveSession != session) {
+                    liveQueued.decrementAndGet()
+                    return@submit
+                }
+                try {
+                    val json = TinyAsr.nativeSessionPush(session, samples, samples.size)
+                    if (json != null && json.length > 2) {
+                        handleEvents(json)
+                    }
+                } finally {
+                    liveQueued.decrementAndGet()
+                }
+            }
+        )
+    }
+
+    private fun stopLive(updateUi: Boolean) {
+        val session = liveSession
+        live = false
+        mic.stop()
+        if (updateUi) {
+            levelMeter.visibility = View.GONE
+            levelMeter.progress = 0
+        }
+
+        if (session != 0L) {
+            Engine.get().submit(
+                packPath = null,
+                job = {
+                    try {
+                        val json = TinyAsr.nativeSessionFinish(session)
+                        if (json != null && json.length > 2) {
+                            handleEvents(json)
+                        }
+                    } finally {
+                        TinyAsr.nativeSessionFree(session)
+                    }
+                },
+                callback = {
+                    liveSession = 0L
+                    if (updateUi) {
+                        postUi {
+                            partialView.text = ""
+                            onResult(liveCommitted.toString().trim(), getString(R.string.meta_live))
+                        }
+                    }
+                }
+            )
+        } else if (updateUi) {
+            partialView.text = ""
+            onResult(liveCommitted.toString().trim(), getString(R.string.meta_live))
+        }
+        if (updateUi) {
+            updateButtons()
+        }
+    }
+
+    private fun handleEvents(json: String) {
+        try {
+            var tail: String? = null
+            var changed = false
+            Transcript.dispatch(
+                json,
+                object : Transcript.Sink {
+                    override fun commit(text: String) {
+                        if (liveCommitted.isNotEmpty()) liveCommitted.append(' ')
+                        liveCommitted.append(text)
+                        changed = true
+                    }
+
+                    override fun partial(text: String) {
+                        tail = text
+                    }
+
+                    override fun language(lang: String) = Unit
+                }
+            )
+            val committed = liveCommitted.toString()
+            val preview = tail
+            if (changed || preview != null) {
+                postUi {
+                    outView.text = committed.ifEmpty { getString(R.string.empty_state) }
+                    partialView.text = preview ?: ""
+                    updateWordCount()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "bad events: $json", e)
+        }
+    }
+
+    private fun updateLiveText() {
+        outView.text = if (liveCommitted.isEmpty()) getString(R.string.empty_state) else liveCommitted.toString()
+        updateWordCount()
+        if (liveCommitted.isEmpty()) {
+            statusView.setText(R.string.live_silent)
+        }
+    }
+
+    // --- transcription ---
+
+    private fun selectedPack(): File? {
+        if (packFiles.isEmpty()) return null
+        val pos = packView.selectedItemPosition.coerceIn(0, packFiles.lastIndex)
+        return packFiles[pos]
+    }
+
+    private fun selectedLang(): String {
+        val value = langView.selectedItem?.toString() ?: "en"
+        return if (value == AUTO) AUTO_CODE else value
+    }
+
+    private fun recognizeLangs(wanted: String, available: Array<String>): String {
+        if (wanted != AUTO_CODE) return wanted
+        val filtered = available.filter { it.isNotEmpty() }
+        return when {
+            filtered.size == 1 -> filtered.first()
+            filtered.isNotEmpty() -> filtered.joinToString(",")
+            else -> AUTO_CODE
+        }
+    }
+
+    private fun transcribe(audio: File) {
+        if (!TinyAsr.isAvailable) {
+            fail(TinyAsr.unavailableReason ?: getString(R.string.status_engine_missing))
+            return
+        }
+        if (prefs.safeMode()) {
+            fail(getString(R.string.err_safe_mode))
+            return
+        }
+        val pack = selectedPack()
+        if (pack == null) {
+            fail(getString(R.string.err_no_pack))
+            return
+        }
+        val wanted = selectedLang()
+        setBusy(true, getString(R.string.loading_pack, pack.name))
+        Engine.get().submit(
+            packPath = pack.absolutePath,
+            job = { handle ->
+                val langs = recognizeLangs(wanted, handle.langs)
+                persistLang(pack, wanted, handle.langs)
+                postUi { setBusy(true, getString(R.string.transcribing)) }
+                prefs.markInflight("transcribe ${audio.name}")
+                try {
+                    val result = Transcriber.transcribe(handle.models, audio, langs)
+                    val shown = if (wanted == AUTO_CODE && !result.detectedLang.isNullOrEmpty()) {
+                        result.detectedLang
+                    } else {
+                        langs
+                    }
+                    postUi {
+                        onResult(
+                            result.text,
+                            getString(R.string.meta_file, shown, result.decodeMs, result.runMs)
+                        )
+                    }
+                } finally {
+                    prefs.clearInflight()
+                }
+            },
+            callback = { error ->
+                postUi {
+                    if (error != null) {
+                        ModelStore.log(this, "transcribe failed: $error")
+                        fail(error)
+                    } else {
+                        setBusy(false, null)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun persistLang(pack: File, wanted: String, langs: Array<String>) {
+        prefs.setChoice(pack, wanted)
+        if (langs.isNotEmpty()) {
+            prefs.setLangs(pack, langs.joinToString(","))
+        }
+    }
+
+    private fun onResult(text: String?, meta: String) {
+        val empty = text.isNullOrBlank()
+        outView.text = if (empty) getString(R.string.empty_state) else text
+        partialView.text = ""
+        metaView.text = meta
+        statusView.setText(if (empty) R.string.status_nothing else R.string.status_done)
+        updateWordCount()
+        prefs.setLastResult(outView.text.toString(), meta)
+        prefs.clearCrashState()
+        setBusy(false, null)
+    }
+
+    // --- share / view intake ---
+
+    private fun handleShareIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_VIEW) return
+
+        val uri = try {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } catch (t: Throwable) {
+            Log.w(TAG, "ignoring invalid EXTRA_STREAM", t)
+            null
+        } ?: intent.data ?: return
+
+        if (ModelStore.looksLikeModel(this, uri, intent.type)) {
+            importUris(listOf(uri))
+            return
+        }
+
+        setBusy(true, getString(R.string.copying_audio))
+        io.execute {
+            try {
+                val audio = copyToCache(uri, "shared.dat")
+                postUi { transcribe(audio) }
+            } catch (t: Throwable) {
+                Log.e(TAG, "shared audio failed", t)
+                postUi { fail(messageOf(t)) }
+            }
+        }
+    }
+
+    // --- activity results ---
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+
+        when (requestCode) {
+            REQ_PICK -> {
+                val uri = data.data ?: return
+                setBusy(true, getString(R.string.copying_audio))
+                io.execute {
+                    try {
+                        val local = copyToCache(uri, "input.dat")
+                        postUi { transcribe(local) }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "audio import failed", t)
+                        postUi { fail(messageOf(t)) }
+                    }
+                }
+            }
+            REQ_IMPORT -> {
+                val uris = ArrayList<Uri>()
+                try {
+                    val clip = data.clipData
+                    if (clip != null) {
+                        for (i in 0 until clip.itemCount) {
+                            clip.getItemAt(i).uri?.let(uris::add)
+                        }
+                    } else {
+                        data.data?.let(uris::add)
+                    }
+                } catch (t: Throwable) {
+                    fail(messageOf(t))
+                    return
+                }
+                importUris(uris)
+            }
+            REQ_SAVE -> {
+                val uri = data.data ?: return
+                val text = outView.text.toString()
+                io.execute {
+                    try {
+                        val os = contentResolver.openOutputStream(uri)
+                            ?: throw IOException("Cannot write $uri")
+                        os.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                        postUi { toast(R.string.saved) }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "save failed", t)
+                        postUi { fail(messageOf(t)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveText() {
+        if (hasNoResult()) {
+            toast(R.string.nothing_to_save)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, "transcript.txt")
+            }
+            startActivityForResult(intent, REQ_SAVE)
+        } catch (t: Throwable) {
+            fail(messageOf(t))
+        }
+    }
+
+    private fun shareText() {
+        if (hasNoResult()) {
+            toast(R.string.nothing_to_share)
+            return
+        }
+        val text = outView.text.toString()
+        io.execute {
+            try {
+                val file = ShareFiles.newTranscript(this, text)
+                val uri = ShareFiles.shareUri(this, file)
+                postUi {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        if (uri != null) {
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                    startActivity(Intent.createChooser(send, getString(R.string.share_transcript)))
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "share failed", t)
+                postUi { fail(messageOf(t)) }
+            }
+        }
+    }
+
+    private fun copyResult() {
+        if (hasNoResult()) return
+        if (copyToClipboard("transcript", outView.text)) {
+            toast(R.string.copied)
+        }
+    }
+
+    private fun copyLog() {
+        val log = ModelStore.readLog(this)
+        if (copyToClipboard("tinyasr log", log.ifEmpty { "(empty)" })) {
+            toast(R.string.log_copied)
+        }
+    }
+
+    private fun copyToClipboard(label: String, text: CharSequence): Boolean {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        return true
+    }
+
+    private fun openSttSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            toast(R.string.stt_hint)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                toast(R.string.stt_hint)
+            } catch (_: Throwable) {
+                fail(getString(R.string.stt_manual))
+            }
+        }
+    }
+
+    // --- helpers ---
+
+    private fun postUi(action: () -> Unit) {
+        ui.post {
+            if (!isDestroyed && !isFinishing) {
+                action()
+            }
+        }
+    }
+
+    private fun hasNoResult(): Boolean {
+        val s = outView.text.toString().trim()
+        return s.isEmpty() || s == getString(R.string.empty_state)
+    }
+
+    @Throws(IOException::class)
+    private fun copyToCache(uri: Uri, name: String): File {
+        val local = File(cacheDir, name)
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IOException("Cannot open $uri")
+        input.use { src ->
+            FileOutputStream(local).use { dst ->
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = src.read(buf)
+                    if (n <= 0) break
+                    dst.write(buf, 0, n)
+                }
+            }
+        }
+        return local
+    }
+
+    private fun messageOf(t: Throwable): String =
+        t.message?.takeIf { it.isNotEmpty() } ?: t::class.java.simpleName
+
+    private fun hasMic(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun setBusy(isBusy: Boolean, status: String?) {
+        progress.visibility = if (isBusy) View.VISIBLE else View.GONE
+        importView.isEnabled = !isBusy
+        val hasText = !isBusy && !hasNoResult()
+        saveView.isEnabled = hasText
+        shareView.isEnabled = hasText
+        copyView.isEnabled = hasText
+        removeView.isEnabled = !isBusy
+        logView.isEnabled = !isBusy
+        sttView.isEnabled = !isBusy
+        if (status != null) {
+            statusView.text = status
+        }
+        updateButtons()
+    }
+
+    private fun updateButtons() {
+        val engineReady = TinyAsr.isAvailable
+        val vadReady = ModelStore.hasVad(this)
+        val lidReady = ModelStore.hasLid(this)
+        val parReady = ModelStore.hasPar(this)
+        val isRecording = recorder.isRecording
+        val canStart = engineReady && !prefs.safeMode() && packFiles.isNotEmpty() &&
+            vadReady && !isRecording && !live
+
+        pickView.isEnabled = canStart && progress.visibility != View.VISIBLE
+
+        recView.isEnabled = canStart || isRecording
+        recView.setText(if (isRecording) R.string.stop_recording else R.string.record)
+        recView.setBackgroundResource(
+            if (isRecording) R.drawable.bg_btn_danger else R.drawable.bg_btn_secondary
+        )
+
+        liveView.isEnabled = live || canStart
+        liveView.setText(if (live) R.string.stop_live else R.string.live)
+        liveView.setBackgroundResource(
+            if (live) R.drawable.bg_btn_live_active else R.drawable.bg_btn_secondary
+        )
+
+        enableView.visibility = if (prefs.safeMode()) View.VISIBLE else View.GONE
+        updateStatusBadges(engineReady, vadReady, packFiles.size, lidReady, parReady)
+    }
+
+    private fun fail(message: String) {
+        setBusy(false, getString(R.string.error_prefix, message))
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun toast(res: Int) {
+        Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (recorder.isRecording) recorder.stop()
+        if (live) stopLive(updateUi = false)
+        Engine.get().unload()
+        io.shutdownNow()
+    }
+
+    companion object {
+        private const val TAG = "tinyasr"
+        private const val REQ_PICK = 1001
+        private const val REQ_MIC = 1002
+        private const val REQ_MIC_LIVE = 1005
+        private const val REQ_IMPORT = 1003
+        private const val REQ_SAVE = 1004
+        private const val AUTO = "auto (detect)"
+        private const val AUTO_CODE = "auto"
+    }
+}

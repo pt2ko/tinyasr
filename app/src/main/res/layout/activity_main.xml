@@ -16,7 +16,7 @@
         android:paddingStart="16dp"
         android:paddingTop="18dp"
         android:paddingEnd="16dp"
-        android:paddingBottom="28dp">
+        android:paddingBottom="30dp">
 
         <!-- One UI 7 flagship pitch-black header -->
         <LinearLayout
@@ -26,13 +26,13 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="4dp"
-            android:paddingTop="8dp"
+            android:paddingTop="10dp"
             android:paddingEnd="4dp"
-            android:paddingBottom="10dp">
+            android:paddingBottom="12dp">
 
             <FrameLayout
-                android:layout_width="54dp"
-                android:layout_height="54dp"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:background="@drawable/bg_logo_tile">
 
                 <ImageView
@@ -60,10 +60,10 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-medium"
-                        android:letterSpacing="-0.025"
+                        android:letterSpacing="-0.03"
                         android:text="@string/app_name"
                         android:textColor="@color/on_surface"
-                        android:textSize="27sp"
+                        android:textSize="28sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -80,14 +80,14 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
+                    android:layout_marginTop="4dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <View
                         android:id="@+id/statusDot"
-                        android:layout_width="7dp"
-                        android:layout_height="7dp"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
                         android:background="@drawable/bg_status_dot" />
 
                     <TextView
@@ -106,7 +106,7 @@
             android:id="@+id/crashCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/bg_card_crash"
             android:orientation="vertical"
             android:paddingStart="20dp"
@@ -163,7 +163,7 @@
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="10dp">
 
             <TextView
                 style="@style/SectionLabel"
@@ -171,39 +171,63 @@
                 android:layout_height="wrap_content"
                 android:text="@string/section_models" />
 
-            <LinearLayout
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:orientation="horizontal">
+                android:scrollbars="none">
 
-                <TextView
-                    android:id="@+id/engineBadge"
-                    style="@style/PillChip"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_pill_neutral"
-                    android:text="@string/badge_engine_missing" />
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/vadBadge"
-                    style="@style/PillChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_pill_warn"
-                    android:text="@string/badge_vad_missing"
-                    android:textColor="@color/accent_warn" />
+                    <TextView
+                        android:id="@+id/engineBadge"
+                        style="@style/PillChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:text="@string/badge_engine_missing" />
 
-                <TextView
-                    android:id="@+id/packBadge"
-                    style="@style/PillChip"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_pill_neutral"
-                    android:text="@string/badge_packs_none" />
-            </LinearLayout>
+                    <TextView
+                        android:id="@+id/vadBadge"
+                        style="@style/PillChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_pill_warn"
+                        android:text="@string/badge_vad_missing"
+                        android:textColor="@color/accent_warn" />
+
+                    <TextView
+                        android:id="@+id/packBadge"
+                        style="@style/PillChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:text="@string/badge_packs_none" />
+
+                    <TextView
+                        android:id="@+id/lidBadge"
+                        style="@style/PillChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:text="@string/badge_lid_missing" />
+
+                    <TextView
+                        android:id="@+id/parBadge"
+                        style="@style/PillChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:background="@drawable/bg_pill_neutral"
+                        android:text="@string/badge_par_missing" />
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <TextView
                 style="@style/FieldLabel"
@@ -271,9 +295,9 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:drawableTop="@drawable/ic_audio_file"
-                    android:drawablePadding="6dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="14dp"
+                    android:drawablePadding="8dp"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="16dp"
                     android:text="@string/audio_file" />
 
                 <Button
@@ -284,9 +308,9 @@
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
                     android:drawableTop="@drawable/ic_mic"
-                    android:drawablePadding="6dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="14dp"
+                    android:drawablePadding="8dp"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="16dp"
                     android:text="@string/record" />
 
                 <Button
@@ -297,9 +321,9 @@
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
                     android:drawableTop="@drawable/ic_live"
-                    android:drawablePadding="6dp"
-                    android:paddingTop="14dp"
-                    android:paddingBottom="14dp"
+                    android:drawablePadding="8dp"
+                    android:paddingTop="16dp"
+                    android:paddingBottom="16dp"
                     android:text="@string/live" />
             </LinearLayout>
 
@@ -308,20 +332,43 @@
                 style="?android:attr/progressBarStyleHorizontal"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:indeterminate="true"
                 android:indeterminateTint="@color/brand_bright"
                 android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/status"
+            <ProgressBar
+                android:id="@+id/levelMeter"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="12dp"
+                android:max="100"
+                android:progress="0"
+                android:progressBackgroundTint="@color/surface_elevated"
+                android:progressTint="@color/accent_live"
+                android:visibility="gone" />
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:lineSpacingMultiplier="1.3"
-                android:text="@string/preparing"
-                android:textColor="@color/on_surface_secondary"
-                android:textSize="13sp" />
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_status_strip"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="11dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="11dp">
+
+                <TextView
+                    android:id="@+id/status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingMultiplier="1.3"
+                    android:text="@string/preparing"
+                    android:textColor="@color/on_surface_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- transcript result stage card -->
@@ -361,14 +408,14 @@
                 android:layout_marginTop="12dp"
                 android:background="@drawable/bg_transcript_well"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="18dp">
 
                 <TextView
                     android:id="@+id/out"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:lineSpacingMultiplier="1.38"
-                    android:minHeight="108dp"
+                    android:lineSpacingMultiplier="1.4"
+                    android:minHeight="116dp"
                     android:textColor="@color/on_surface"
                     android:textIsSelectable="true"
                     android:textSize="18sp" />
@@ -377,8 +424,8 @@
                     android:id="@+id/partial"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:lineSpacingMultiplier="1.38"
+                    android:layout_marginTop="6dp"
+                    android:lineSpacingMultiplier="1.4"
                     android:textColor="@color/brand_bright"
                     android:textIsSelectable="true"
                     android:textSize="18sp"

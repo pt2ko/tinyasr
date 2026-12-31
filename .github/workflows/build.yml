@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '8.7'
+          gradle-version: '9.3.1'
 
       - name: Configure Android SDK packages
         run: |
@@ -66,10 +66,10 @@ jobs:
       - name: Assemble Android 15 ARM64 APK
         run: |
           VC=$((100 + ${{ github.run_number }}))
-          VN="2.2.${{ github.run_number }}"
+          VN="3.0.${{ github.run_number }}"
           gradle assembleDebug -PversionCode="$VC" -PversionName="$VN" --no-daemon
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tinyasr-android15-oneui7-arm64-apk
           path: app/build/outputs/apk/debug/app-debug.apk

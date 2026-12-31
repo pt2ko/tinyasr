@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">tinyasr</string>
-    <string name="app_tagline">Offline speech recognition · on device</string>
+    <string name="app_tagline">Offline speech engine · Kotlin · on device</string>
     <string name="platform_badge">ARM64 · API 35</string>
 
     <!-- sections -->
     <string name="section_models">Models</string>
-    <string name="section_transcribe">Transcribe</string>
+    <string name="section_transcribe">Studio</string>
     <string name="section_transcript">Transcript</string>
-    <string name="section_system">System</string>
+    <string name="section_system">System Integration</string>
     <string name="section_crash">Previous crash captured</string>
-    <string name="label_pack">Model pack (.tzf / .tzf.gz)</string>
+    <string name="label_pack">Language pack (.tzf / .tzf.gz)</string>
     <string name="label_language">Language</string>
 
     <!-- status pills -->
@@ -19,6 +19,10 @@
     <string name="badge_vad_ok">VAD ready</string>
     <string name="badge_vad_missing">VAD missing</string>
     <string name="badge_packs_none">No packs</string>
+    <string name="badge_lid_ok">LID ready</string>
+    <string name="badge_lid_missing">LID optional</string>
+    <string name="badge_par_ok">PAR ready</string>
+    <string name="badge_par_missing">PAR optional</string>
     <plurals name="badge_packs_count">
         <item quantity="one">%1$d pack</item>
         <item quantity="other">%1$d packs</item>
@@ -34,14 +38,14 @@
     <string name="stop_recording">Stop</string>
     <string name="live">Live</string>
     <string name="stop_live">Stop</string>
-    <string name="import_models">Import .tzf / .tzf.gz &amp; VAD</string>
+    <string name="import_models">Import HuggingFace / Local Models</string>
     <string name="save_text">Save</string>
     <string name="share">Share</string>
     <string name="copy_text">Copy</string>
     <string name="use_as_stt">Use as phone speech engine</string>
-    <string name="stt_subtitle">System-wide offline dictation in Settings</string>
+    <string name="stt_subtitle">System-wide offline dictation inside Settings</string>
     <string name="remove_models">Remove models</string>
-    <string name="remove_models_message">Deletes the installed .tzf packs, tinylid.bin, and silero_vad.onnx from internal storage.</string>
+    <string name="remove_models_message">Deletes installed .tzf packs, silero_vad.onnx, tinylid.bin, and tinypar.tpar from internal storage.</string>
     <string name="copy_log">Copy log</string>
     <string name="copy_crash">Copy crash</string>
     <string name="dismiss">Dismiss</string>
@@ -51,27 +55,28 @@
     <!-- empty / progress -->
     <string name="loading_pack">Loading %1$s…</string>
     <string name="importing">Importing %1$d file(s)…</string>
-    <string name="empty_state">Your transcript will appear here.</string>
+    <string name="empty_state">Your transcript will appear here.\nImport a model pack, then tap File, Record, or Live.</string>
     <string name="copying_audio">Copying audio…</string>
     <string name="transcribing">Transcribing…</string>
     <string name="recording">Recording… tap Stop to transcribe</string>
     <string name="recording_empty">The recording was empty</string>
     <string name="live_starting">Starting live…</string>
     <string name="live_running">Live — %1$s</string>
-    <string name="live_detecting">detecting</string>
+    <string name="live_detecting">auto</string>
     <string name="live_silent">Live — listening…</string>
     <string name="meta_live">live session</string>
     <string name="meta_file">%1$s · decode %2$d ms · transcribe %3$d ms</string>
-    <string name="meta_local">AMOLED pitch black · processed on device · zero network</string>
+    <string name="meta_local">AMOLED pitch black · 100% on device · zero network</string>
 
     <!-- status -->
     <string name="preparing">Preparing…</string>
     <string name="status_done">Done</string>
     <string name="status_nothing">Nothing recognized — check the language and audio</string>
-    <string name="status_no_packs">No packs installed — import a .tzf or .tzf.gz file</string>
-    <string name="status_no_models">No models — import a .tzf / .tzf.gz pack and silero_vad.onnx</string>
+    <string name="status_no_packs">No packs installed — import *.tzf or *.tzf.gz from TelegramMessenger/TinyASR</string>
+    <string name="status_no_models">Import silero_vad.onnx.gz and a *.tzf.gz pack to begin</string>
     <string name="status_no_vad">silero_vad.onnx is missing — import it alongside your pack</string>
     <string name="status_engine_missing">Native ARM64 engine not bundled in this build — build via GitHub Actions for on-device recognition</string>
+    <string name="status_tzf_mismatch">%1$s is TZF%2$d, while this native engine (v%3$d) reads up to TZF%3$d</string>
     <string name="safe_mode_status">The engine crashed twice, so models are disabled. Remove them, or tap Enable models.</string>
     <string name="crashed_before">The previous run ended during %1$s.</string>
     <string name="models_enabled">Models enabled — the pack loads on first use</string>
@@ -93,14 +98,14 @@
     <string name="share_transcript">Share transcript</string>
 
     <!-- explainer -->
-    <string name="how_it_works">How it works</string>
+    <string name="how_it_works">Models &amp; Tips</string>
     <string name="about_text">
-        <b>Models</b> — import any .tzf or .tzf.gz pack plus silero_vad.onnx (or Share / Open with directly from Files or Telegram). Packs survive app updates.\n\n
-        <b>File</b> — pick any audio format (m4a, mp3, ogg, wav, flac…).\n
-        <b>Record</b> — capture speech and transcribe in full context.\n
-        <b>Live</b> — real-time streaming captions as you speak.\n
-        <b>Phone speech engine</b> — pick tinyasr in Settings → System → Languages → Speech.\n\n
-        Zero network permission. Audio and transcripts never leave this phone.
+        <b>Models</b> — supports TelegramMessenger/TinyASR downloads directly: <b>*.tzf.gz</b> language packs (TZF1–TZF9), <b>silero_vad.onnx.gz</b> (required), plus optional <b>tinylid.bin.gz</b> and <b>tinypar.tpar.gz</b>. Share or Open directly from Files or Telegram; installed files survive updates.\n\n
+        <b>Engine note</b> — the bundled Rust engine (v6) decodes TZF1–TZF6 packs natively. Newer TZF7 packs import cleanly and show a compatibility notice if mismatched.\n\n
+        <b>File</b> — transcribe m4a, mp3, ogg, wav, flac, and more.\n
+        <b>Record</b> — capture a voice note for full-context punctuation.\n
+        <b>Live</b> — real-time streaming captions with committed + partial text.\n\n
+        Zero network permission. Audio and transcripts stay on your device.
     </string>
     <string name="stt_hint">Choose tinyasr in the list. Being installed is not enough — it has to be selected.</string>
     <string name="stt_manual">Open Settings → System → Languages → Speech and choose tinyasr</string>
