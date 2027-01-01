@@ -10,11 +10,19 @@ import android.util.Log
 import java.io.File
 import java.util.Locale
 
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+
 /**
  * Exposes tinyasr as an Android system `RecognitionService` for offline
  * dictation across keyboards and voice inputs.
  */
 class TinyAsrRecognitionService : RecognitionService() {
+
+    private val sessionLock = Any()
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "tinyasr-stt")
+    }
 
     @Volatile
     private var active: Session? = null
@@ -22,20 +30,42 @@ class TinyAsrRecognitionService : RecognitionService() {
     override fun onStartListening(recognizerIntent: Intent?, callback: Callback) {
         val lang = pickLanguage(recognizerIntent)
         val session = Session(callback)
-        active = session
-        Thread({ session.run(lang) }, "tinyasr-stt").start()
+        synchronized(sessionLock) {
+            active?.let { prev ->
+                prev.discard = true
+                prev.stop = true
+            }
+            active = session
+        }
+        worker.execute { session.run(lang) }
     }
 
     override fun onStopListening(callback: Callback) {
-        active?.stop = true
+        synchronized(sessionLock) {
+            active?.stop = true
+        }
     }
 
     override fun onCancel(callback: Callback) {
-        active?.let { s ->
-            s.discard = true
-            s.stop = true
+        synchronized(sessionLock) {
+            active?.let { s ->
+                s.discard = true
+                s.stop = true
+            }
+            active = null
         }
-        active = null
+    }
+
+    override fun onDestroy() {
+        synchronized(sessionLock) {
+            active?.let { s ->
+                s.discard = true
+                s.stop = true
+            }
+            active = null
+        }
+        worker.shutdownNow()
+        super.onDestroy()
     }
 
     private fun preferredPack(): File? {
@@ -55,12 +85,14 @@ class TinyAsrRecognitionService : RecognitionService() {
         @Volatile
         var lastActivity = 0L
 
+        private val audioQueue = ConcurrentLinkedQueue<FloatArray>()
         private var sessionHandle = 0L
 
         fun run(requestedLang: String) {
             val mic = MicCapture()
             var models = 0L
             try {
+                if (discard || stop) return
                 if (!TinyAsr.isAvailable) {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
@@ -79,12 +111,17 @@ class TinyAsrRecognitionService : RecognitionService() {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
+                if (discard || stop) return
 
                 val effectiveLang = requestedLang.ifEmpty { prefs.choiceFor(pack) ?: "" }
                 val chosen = resolveLanguage(models, effectiveLang)
                 val beam = 0 // Greedy decode keeps real-time system dictation lag-free
-                callback.readyForSpeech(Bundle())
-                callback.beginningOfSpeech()
+                try {
+                    callback.readyForSpeech(Bundle())
+                    callback.beginningOfSpeech()
+                } catch (_: Throwable) {
+                    return
+                }
 
                 sessionHandle = TinyAsr.nativeSessionNew(models, chosen, beam)
                 if (sessionHandle == 0L) {
@@ -92,64 +129,66 @@ class TinyAsrRecognitionService : RecognitionService() {
                     safeError(SpeechRecognizer.ERROR_SERVER)
                     return
                 }
+                if (discard || stop) return
 
                 lastActivity = SystemClock.elapsedRealtime()
                 val sink = Sink()
                 val enhance = prefs.audioEnhance()
                 val dcBlocker = AudioDsp.DcBlocker(16000)
+
+                // Keep urgent audio callback lightweight: copy PCM16 -> float queue only.
                 mic.start { pcm, length, _ ->
-                    if (stop) return@start
-                    try {
-                        val samples = Engine.pcm16ToFloat(pcm, length)
-                        if (enhance) dcBlocker.processInPlace(samples, samples.size)
-                        val json = TinyAsr.nativeSessionPush(sessionHandle, samples, samples.size)
-                        if (sink.apply(json)) {
-                            lastActivity = SystemClock.elapsedRealtime()
-                            val partialText = sink.partial
-                            if (partialText.isNotEmpty()) {
-                                val b = Bundle().apply {
-                                    putStringArrayList(
-                                        SpeechRecognizer.RESULTS_RECOGNITION,
-                                        arrayListOf(partialText)
-                                    )
-                                }
-                                try {
-                                    callback.partialResults(b)
-                                } catch (_: Throwable) {
-                                    stop = true
-                                }
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "push failed", t)
+                    if (stop || discard) return@start
+                    val samples = Engine.pcm16ToFloat(pcm, length)
+                    if (audioQueue.size < MAX_QUEUED_CHUNKS) {
+                        audioQueue.add(samples)
                     }
                 }
 
                 val start = SystemClock.elapsedRealtime()
-                while (!stop) {
+                val batch = ArrayList<FloatArray>(5)
+                while (!stop && !discard) {
+                    drainBatch(batch, dcBlocker, enhance, sink)
                     val now = SystemClock.elapsedRealtime()
                     if (now - start > MAX_MS || now - lastActivity > STOP_AFTER_SILENCE_MS) {
                         break
                     }
-                    Thread.sleep(100)
+                    if (audioQueue.isEmpty()) {
+                        try {
+                            Thread.sleep(24)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
                 }
 
                 mic.stop()
                 if (discard) return
 
+                // Flush any remaining mic chunks captured right before stop.
+                while (audioQueue.isNotEmpty() && !discard) {
+                    drainBatch(batch, dcBlocker, enhance, sink)
+                }
+                if (discard) return
+
                 val tailPad = FloatArray(AudioDsp.LIVE_TAIL_SILENCE_SAMPLES)
                 sink.apply(TinyAsr.nativeSessionPush(sessionHandle, tailPad, tailPad.size))
                 sink.apply(TinyAsr.nativeSessionFinish(sessionHandle))
+
+                val finalText = sink.committedText().trim().ifEmpty { sink.partial.trim() }
                 val result = Bundle().apply {
-                    val text = sink.committed.toString()
-                    putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
+                    putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(finalText))
                     putFloatArray(
                         SpeechRecognizer.CONFIDENCE_SCORES,
-                        floatArrayOf(if (text.isEmpty()) 0f else 1f)
+                        floatArrayOf(if (finalText.isEmpty()) 0f else 1f)
                     )
                 }
-                callback.results(result)
-                callback.endOfSpeech()
+                try {
+                    callback.results(result)
+                    callback.endOfSpeech()
+                } catch (_: Throwable) {
+                    // Client disconnected.
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "recognition failed", t)
                 if (!discard) {
@@ -157,6 +196,7 @@ class TinyAsrRecognitionService : RecognitionService() {
                 }
             } finally {
                 mic.stop()
+                audioQueue.clear()
                 if (sessionHandle != 0L) {
                     TinyAsr.nativeSessionFree(sessionHandle)
                     sessionHandle = 0L
@@ -164,7 +204,57 @@ class TinyAsrRecognitionService : RecognitionService() {
                 if (models != 0L) {
                     TinyAsr.nativeFree(models)
                 }
-                active = null
+                synchronized(sessionLock) {
+                    if (active === this) active = null
+                }
+            }
+        }
+
+        private fun drainBatch(
+            batch: ArrayList<FloatArray>,
+            dcBlocker: AudioDsp.DcBlocker,
+            enhance: Boolean,
+            sink: Sink
+        ) {
+            batch.clear()
+            var total = 0
+            while (batch.size < 5) {
+                val next = audioQueue.poll() ?: break
+                batch.add(next)
+                total += next.size
+            }
+            if (total == 0) return
+
+            val merged = if (batch.size == 1) {
+                batch[0]
+            } else {
+                FloatArray(total).also { dst ->
+                    var off = 0
+                    for (arr in batch) {
+                        System.arraycopy(arr, 0, dst, off, arr.size)
+                        off += arr.size
+                    }
+                }
+            }
+            if (enhance) dcBlocker.processInPlace(merged, merged.size)
+
+            val json = TinyAsr.nativeSessionPush(sessionHandle, merged, merged.size)
+            if (sink.apply(json)) {
+                lastActivity = SystemClock.elapsedRealtime()
+                val combined = sink.combinedText()
+                if (combined.isNotEmpty()) {
+                    val b = Bundle().apply {
+                        putStringArrayList(
+                            SpeechRecognizer.RESULTS_RECOGNITION,
+                            arrayListOf(combined)
+                        )
+                    }
+                    try {
+                        callback.partialResults(b)
+                    } catch (_: Throwable) {
+                        stop = true
+                    }
+                }
             }
         }
 
@@ -177,10 +267,22 @@ class TinyAsrRecognitionService : RecognitionService() {
         }
 
         private inner class Sink {
-            val committed = StringBuilder()
+            private val committed = StringBuilder()
 
             @Volatile
             var partial = ""
+
+            fun committedText(): String = committed.toString()
+
+            fun combinedText(): String {
+                val p = partial.trim()
+                if (p.isEmpty()) return committed.toString().trim()
+                if (committed.isEmpty()) return p
+                val merged = StringBuilder(committed.length + p.length + 1)
+                merged.append(committed)
+                Transcript.appendToken(merged, p)
+                return merged.toString().trim()
+            }
 
             fun apply(json: String?): Boolean {
                 if (json.isNullOrEmpty() || json.length <= 2) return false
@@ -212,6 +314,7 @@ class TinyAsrRecognitionService : RecognitionService() {
         private const val TAG = "tinyasr"
         private const val MAX_MS = 60_000L
         private const val STOP_AFTER_SILENCE_MS = 4_000L
+        private const val MAX_QUEUED_CHUNKS = 48
 
         private fun pickLanguage(intent: Intent?): String {
             var tag = intent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE) ?: return ""

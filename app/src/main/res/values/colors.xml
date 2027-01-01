@@ -1,39 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure OLED field-recorder palette: 90% matte monochrome, one vermilion REC accent -->
+    <!-- Pure OLED studio palette with vibrant, disciplined spectral accents -->
     <color name="background">#000000</color>
-    <color name="surface">#0D0D0F</color>
-    <color name="surface_top">#111114</color>
-    <color name="surface_well">#070709</color>
-    <color name="surface_elevated">#17171B</color>
-    <color name="surface_tile">#121216</color>
+    <color name="surface">#0C0C10</color>
+    <color name="surface_top">#121218</color>
+    <color name="surface_well">#060609</color>
+    <color name="surface_elevated">#171720</color>
+    <color name="surface_tile">#111117</color>
 
     <!-- Crisp 1dp hairline dividers -->
-    <color name="outline">#1F1F24</color>
-    <color name="outline_strong">#2E2E36</color>
-    <color name="outline_brand">#3F3F4A</color>
+    <color name="outline">#22222D</color>
+    <color name="outline_strong">#323242</color>
+    <color name="outline_brand">#4B5580</color>
 
-    <!-- Restraint accents: neutral chalk primary + surgical hardware LEDs -->
-    <color name="brand">#F4F4F6</color>
-    <color name="brand_deep">#D4D4D8</color>
-    <color name="brand_bright">#60A5FA</color>
+    <!-- Chalk-white primary + vibrant studio spectral triad -->
+    <color name="brand">#F6F7FB</color>
+    <color name="brand_deep">#D4D7E2</color>
+    <color name="brand_bright">#56B4FF</color>
     <color name="brand_dark">#000000</color>
-    <color name="brand_tint">#18181D</color>
+    <color name="brand_tint">#0E1A2B</color>
+
+    <color name="spectral_cyan">#22D3EE</color>
+    <color name="spectral_blue">#4F8CFF</color>
+    <color name="spectral_violet">#8B5CF6</color>
 
     <color name="accent_record">#FF3B30</color>
-    <color name="accent_record_tint">#220E0D</color>
-    <color name="accent_record_border">#4F1F1D</color>
-    <color name="accent_live">#22C55E</color>
-    <color name="accent_live_tint">#0C1E13</color>
-    <color name="accent_live_border">#1C452C</color>
-    <color name="accent_warn">#EAB308</color>
-    <color name="accent_warn_tint">#1F1906</color>
+    <color name="accent_record_end">#FF8A3D</color>
+    <color name="accent_record_tint">#240E0C</color>
+    <color name="accent_record_border">#5C221E</color>
+
+    <color name="accent_live">#22E58B</color>
+    <color name="accent_live_end">#18C6D8</color>
+    <color name="accent_live_tint">#0A2117</color>
+    <color name="accent_live_border">#1D523A</color>
+
+    <color name="accent_warn">#F5B942</color>
+    <color name="accent_warn_tint">#221806</color>
+    <color name="accent_warn_border">#5A4212</color>
 
     <!-- High-contrast neutral inks -->
-    <color name="on_surface">#F4F4F6</color>
-    <color name="on_surface_secondary">#C4C4CC</color>
-    <color name="on_surface_muted">#8A8A94</color>
-    <color name="on_surface_subtle">#55555F</color>
-    <color name="on_brand">#0A0A0C</color>
-    <color name="on_disabled">#45454E</color>
+    <color name="on_surface">#F6F7FB</color>
+    <color name="on_surface_secondary">#C9CCD8</color>
+    <color name="on_surface_muted">#8B8FA0</color>
+    <color name="on_surface_subtle">#585C6E</color>
+    <color name="on_brand">#090A0E</color>
+    <color name="on_disabled">#454856</color>
 </resources>

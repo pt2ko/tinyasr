@@ -27,7 +27,9 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.transition.TransitionManager
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -49,7 +51,7 @@ class MainActivity : Activity() {
     private val packFiles = ArrayList<File>()
     private val langCodes = ArrayList<String>()
 
-    private lateinit var rootScroll: View
+    private lateinit var rootScroll: ScrollView
     private lateinit var contentColumn: ViewGroup
     private lateinit var adaptiveTopRow: LinearLayout
     private lateinit var adaptiveBottomRow: LinearLayout
@@ -59,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var moreCard: View
 
     private lateinit var statusDot: View
+    private lateinit var spectralBar: SpectralBarView
     private lateinit var engineBadge: TextView
     private lateinit var crashCard: View
     private lateinit var crashSummary: TextView
@@ -151,8 +154,8 @@ class MainActivity : Activity() {
         applyAdaptiveLayout(resources.configuration)
         showLastCrashIfPresent()
 
-        val last = prefs.lastText()
-        outView.text = last.ifEmpty { getString(R.string.empty_state) }
+        val last = prefs.lastText().takeUnless { it == getString(R.string.empty_state) }.orEmpty()
+        setTranscriptText(last, isPlaceholder = last.isEmpty())
         metaView.text = prefs.lastMeta()
         updateWordCount()
 
@@ -244,6 +247,7 @@ class MainActivity : Activity() {
         moreCard = findViewById(R.id.moreCard)
 
         statusDot = findViewById(R.id.statusDot)
+        spectralBar = findViewById(R.id.spectralBar)
         engineBadge = findViewById(R.id.engineBadge)
         crashCard = findViewById(R.id.crashCard)
         crashSummary = findViewById(R.id.crashSummary)
@@ -290,8 +294,10 @@ class MainActivity : Activity() {
     }
 
     private fun wireActions() {
-        listOf(pickView, liveView, importView, managePacksBtn, copyView, saveView, shareView, sttView, logView, aboutBtn)
-            .forEach { UiMotion.attachPressScale(it) }
+        listOf(
+            pickView, liveView, importView, managePacksBtn, copyView, saveView,
+            shareView, sttView, logView, aboutBtn, enhanceToggleBtn, cancelBtn, clearBtn, getModelsBtn
+        ).forEach { UiMotion.attachPressScale(it) }
 
         pickView.setOnClickListener { UiMotion.haptic(it); pickAudio() }
         recView.setOnClickListener { toggleRecording() }
@@ -328,6 +334,8 @@ class MainActivity : Activity() {
 
         copyCrashBtn.setOnClickListener { copyCrashTrace() }
         dismissCrashBtn.setOnClickListener {
+            UiMotion.haptic(it)
+            TransitionManager.beginDelayedTransition(contentColumn)
             TinyAsrApp.clearLastCrash(this)
             lastCrashTrace = null
             crashCard.visibility = View.GONE
@@ -543,8 +551,8 @@ class MainActivity : Activity() {
         if (engineReady) {
             val engVer = TinyAsr.versionOrZero()
             engineBadge.text = if (engVer > 0) getString(R.string.badge_engine_ok, engVer) else "ready"
-            engineBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
-            engineBadge.setTextColor(getColor(R.color.on_surface_secondary))
+            engineBadge.setBackgroundResource(R.drawable.bg_pill_accent)
+            engineBadge.setTextColor(getColor(R.color.brand_bright))
         } else {
             engineBadge.setText(R.string.badge_engine_missing)
             engineBadge.setBackgroundResource(R.drawable.bg_pill_warn)
@@ -561,8 +569,8 @@ class MainActivity : Activity() {
             packBadge.setTextColor(getColor(R.color.on_surface_muted))
         } else {
             packBadge.text = resources.getQuantityString(R.plurals.badge_packs_count, packCount, packCount)
-            packBadge.setBackgroundResource(R.drawable.bg_pill_neutral)
-            packBadge.setTextColor(getColor(R.color.on_surface_secondary))
+            packBadge.setBackgroundResource(R.drawable.bg_pill_accent)
+            packBadge.setTextColor(getColor(R.color.brand_bright))
         }
 
         lidBadge.visibility = if (lidReady) View.VISIBLE else View.GONE
@@ -570,7 +578,7 @@ class MainActivity : Activity() {
 
         val dotColor = when {
             recorder.isRecording -> getColor(R.color.accent_record)
-            transcribingFile -> getColor(R.color.brand)
+            transcribingFile -> getColor(R.color.spectral_cyan)
             live || (engineReady && vadReady && packCount > 0) -> getColor(R.color.accent_live)
             else -> getColor(R.color.accent_warn)
         }
@@ -578,6 +586,14 @@ class MainActivity : Activity() {
             lastDotColor = dotColor
             statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
         }
+        spectralBar.setMode(
+            when {
+                recorder.isRecording -> SpectralBarView.Mode.RECORD
+                live -> SpectralBarView.Mode.LIVE
+                transcribingFile -> SpectralBarView.Mode.PROGRESS
+                else -> SpectralBarView.Mode.IDLE
+            }
+        )
         updateDotPulse(recorder.isRecording || live || transcribingFile)
     }
 
@@ -614,8 +630,13 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun setTranscriptText(text: CharSequence, isPlaceholder: Boolean) {
+        outView.text = if (isPlaceholder) getString(R.string.empty_state) else text
+        outView.setTextColor(getColor(if (isPlaceholder) R.color.on_surface_subtle else R.color.on_surface))
+    }
+
     private fun clearTranscript() {
-        outView.text = getString(R.string.empty_state)
+        setTranscriptText("", isPlaceholder = true)
         partialView.text = ""
         metaView.text = ""
         prefs.setLastResult("", "")
@@ -765,15 +786,17 @@ class MainActivity : Activity() {
         try {
             recorder.start(File(cacheDir, "rec.wav")) { level ->
                 tapeDeck.pushLevel(level)
+                recView.pushLevel(level)
             }
             setKeepScreenOn(true)
             tapeDeck.setMode(TapeDeckMeterView.Mode.RECORD)
             startTimer(getColor(R.color.accent_record))
             outView.text = ""
+            outView.setTextColor(getColor(R.color.on_surface))
             partialView.text = ""
             metaView.text = ""
             updateWordCount()
-            statusView.setText(R.string.recording)
+            UiMotion.swapText(statusView, getString(R.string.recording))
             updateButtons()
         } catch (t: Throwable) {
             Log.e(TAG, "record failed", t)
@@ -823,6 +846,7 @@ class MainActivity : Activity() {
         }
 
         outView.text = ""
+        outView.setTextColor(getColor(R.color.on_surface))
         partialView.text = ""
         metaView.text = ""
         updateWordCount()
@@ -860,7 +884,8 @@ class MainActivity : Activity() {
                 postUi {
                     if (!live) return@postUi
                     statusView.text = getString(R.string.live_running, chosenLang)
-                    outView.text = if (liveCommitted.isEmpty()) getString(R.string.empty_state) else liveCommitted.toString()
+                    outView.text = liveCommitted.toString()
+                    outView.setTextColor(getColor(R.color.on_surface))
                     updateWordCount()
                     if (liveCommitted.isEmpty()) statusView.setText(R.string.live_silent)
                     try {
@@ -1014,9 +1039,11 @@ class MainActivity : Activity() {
             val preview = tail
             if (changed || preview != null) {
                 postUi {
-                    outView.text = committed.ifEmpty { getString(R.string.empty_state) }
+                    outView.text = committed
+                    outView.setTextColor(getColor(R.color.on_surface))
                     partialView.text = preview ?: ""
                     updateWordCount()
+                    UiMotion.maybeScrollToBottom(rootScroll)
                 }
             }
         } catch (e: Exception) {
@@ -1083,6 +1110,7 @@ class MainActivity : Activity() {
                                     statusView.text = getString(R.string.transcribing_pct, pct)
                                     if (partialText.isNotEmpty()) {
                                         outView.text = partialText
+                                        outView.setTextColor(getColor(R.color.on_surface))
                                         updateWordCount()
                                     }
                                 }
@@ -1145,13 +1173,13 @@ class MainActivity : Activity() {
         transcribingFile = false
         setKeepScreenOn(false)
         val empty = text.isNullOrBlank()
-        outView.text = if (empty) getString(R.string.empty_state) else text
+        setTranscriptText(text.orEmpty(), isPlaceholder = empty)
         partialView.text = ""
         metaView.text = meta
         statusView.setText(if (empty) R.string.status_nothing else R.string.status_done)
         updateWordCount()
         if (!empty) UiMotion.fadeIn(outView)
-        prefs.setLastResult(outView.text.toString(), meta)
+        prefs.setLastResult(if (empty) "" else text.orEmpty(), meta)
         prefs.clearCrashState()
         setBusy(false, null)
     }
@@ -1285,7 +1313,9 @@ class MainActivity : Activity() {
 
     private fun copyResult() {
         if (hasNoResult()) return
-        if (copyToClipboard("transcript", outView.text)) toast(R.string.copied)
+        if (copyToClipboard("transcript", outView.text)) {
+            UiMotion.flashButtonCheck(copyView, R.string.copied, R.string.copy_text, R.drawable.ic_copy)
+        }
     }
 
     private fun copyLog() {
@@ -1401,7 +1431,7 @@ class MainActivity : Activity() {
         logView.isEnabled = !isBusy
         sttView.isEnabled = !isBusy
         aboutBtn.isEnabled = !isBusy
-        if (status != null) statusView.text = status
+        if (status != null) UiMotion.swapText(statusView, status)
         updateButtons()
     }
 
@@ -1419,11 +1449,27 @@ class MainActivity : Activity() {
         liveView.isEnabled = live || canStart
         liveView.setText(if (live) R.string.stop_live else R.string.live)
         liveView.setBackgroundResource(if (live) R.drawable.bg_btn_live_active else R.drawable.bg_btn_secondary)
-        if (live) {
-            liveView.setTextColor(getColor(R.color.accent_live))
-        } else {
-            liveView.setTextColor(getColorStateList(R.color.btn_secondary_text))
+        val liveTextTint = if (live) ColorStateList.valueOf(getColor(R.color.accent_live))
+            else getColorStateList(R.color.btn_secondary_text)
+        val liveIconTint = when {
+            live || liveView.isEnabled -> ColorStateList.valueOf(getColor(R.color.accent_live))
+            else -> ColorStateList.valueOf(getColor(R.color.on_disabled))
         }
+        liveView.setTextColor(liveTextTint)
+        liveView.compoundDrawableTintList = liveIconTint
+
+        pickView.compoundDrawableTintList = ColorStateList.valueOf(
+            getColor(if (pickView.isEnabled) R.color.spectral_cyan else R.color.on_disabled)
+        )
+        if (copyView.getTag(R.id.copy) == null) {
+            copyView.compoundDrawableTintList = getColorStateList(R.color.btn_secondary_text)
+        }
+        saveView.compoundDrawableTintList = getColorStateList(R.color.btn_secondary_text)
+        shareView.compoundDrawableTintList = getColorStateList(R.color.btn_secondary_text)
+        sttView.compoundDrawableTintList = ColorStateList.valueOf(
+            getColor(if (sttView.isEnabled) R.color.brand_bright else R.color.on_disabled)
+        )
+        logView.compoundDrawableTintList = getColorStateList(R.color.btn_secondary_text)
 
         enableView.visibility = if (prefs.safeMode()) View.VISIBLE else View.GONE
         updateStatusBadges(engineReady, vadReady, packFiles.size, ModelStore.hasLid(this), ModelStore.hasPar(this))
@@ -1448,6 +1494,7 @@ class MainActivity : Activity() {
         super.onDestroy()
         stopTimer()
         dotPulse?.cancel()
+        UiMotion.cancelFlash(copyView)
         tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         setKeepScreenOn(false)
         if (recorder.isRecording) recorder.stop()

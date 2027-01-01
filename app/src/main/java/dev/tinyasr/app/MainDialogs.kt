@@ -55,10 +55,20 @@ object MainDialogs {
                 val row = inflater.inflate(R.layout.item_installed_model, listContainer, false)
                 row.findViewById<TextView>(R.id.modelName).text = file.name
                 row.findViewById<TextView>(R.id.modelMeta).text = Formatters.describeModelFile(activity, prefs, file)
-                row.findViewById<ImageButton>(R.id.modelDeleteBtn).setOnClickListener {
+                val deleteBtn = row.findViewById<ImageButton>(R.id.modelDeleteBtn)
+                UiMotion.attachPressScale(deleteBtn, pressedScale = 0.90f)
+                deleteBtn.setOnClickListener {
+                    UiMotion.haptic(it)
                     confirmDeleteSingleFile(activity, prefs, file) {
-                        onPackDeleted(file)
-                        populate()
+                        row.animate()
+                            .alpha(0f)
+                            .translationX(-row.width * 0.12f)
+                            .setDuration(180L)
+                            .withEndAction {
+                                onPackDeleted(file)
+                                populate()
+                            }
+                            .start()
                     }
                 }
                 listContainer.addView(row)

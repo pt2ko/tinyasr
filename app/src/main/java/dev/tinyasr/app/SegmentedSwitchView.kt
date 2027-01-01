@@ -1,20 +1,24 @@
 package dev.tinyasr.app
 
+import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import kotlin.math.abs
 
 /**
- * Clean, single-view segmented control with a smoothly sliding chalk-white
- * thumb. Replaces cluttered multi-View pill rows with crisp hardware motion.
+ * Tactile single-view segmented switch supporting tap and finger drag-scrubbing,
+ * spring settle physics, smooth ink crossfade, and a subtle vibrant bottom sheen.
  */
 class SegmentedSwitchView @JvmOverloads constructor(
     context: Context,
@@ -28,14 +32,20 @@ class SegmentedSwitchView @JvmOverloads constructor(
     private var labels: List<String> = emptyList()
     private var selectedIndex = 0
     private var thumbPos = 0f
+    private var dragging = false
+    private var dragHoverIndex = -1
     private var slideAnim: ValueAnimator? = null
     private var onSelectedListener: ((Int) -> Unit)? = null
 
+    private val argb = ArgbEvaluator()
     private val trackColor = context.getColor(R.color.surface_well)
-    private val trackStroke = context.getColor(R.color.outline)
-    private val thumbColor = context.getColor(R.color.brand)
+    private val trackStroke = context.getColor(R.color.outline_strong)
     private val textActive = context.getColor(R.color.on_brand)
     private val textIdle = context.getColor(R.color.on_surface_muted)
+    private val cyanColor = context.getColor(R.color.spectral_cyan)
+    private val violetColor = context.getColor(R.color.spectral_violet)
+
+    private var thumbShader: LinearGradient? = null
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -48,7 +58,17 @@ class SegmentedSwitchView @JvmOverloads constructor(
     }
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = thumbColor
+        color = context.getColor(R.color.brand)
+    }
+    private val accentEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+        color = 0x66FFFFFF
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -58,12 +78,23 @@ class SegmentedSwitchView @JvmOverloads constructor(
 
     private val trackRect = RectF()
     private val thumbRect = RectF()
-    private val slideInterp = DecelerateInterpolator(2.0f)
+    private val springInterp = OvershootInterpolator(0.85f)
 
     init {
         isClickable = true
         isFocusable = true
         minimumHeight = (48f * density).toInt()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        thumbShader = LinearGradient(
+            0f, 0f, w.toFloat(), 0f,
+            intArrayOf(cyanColor, context.getColor(R.color.spectral_blue), violetColor),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
     fun setOptions(items: List<String>, initialIndex: Int = 0, onSelected: (Int) -> Unit) {
@@ -77,13 +108,13 @@ class SegmentedSwitchView @JvmOverloads constructor(
     fun setSelectedIndex(index: Int, animated: Boolean = true) {
         if (labels.isEmpty()) return
         val clamped = index.coerceIn(0, labels.lastIndex)
-        if (clamped == selectedIndex && !animated) return
+        if (clamped == selectedIndex && !animated && abs(thumbPos - clamped) < 0.01f) return
         selectedIndex = clamped
         slideAnim?.cancel()
         if (animated && isShown) {
             slideAnim = ValueAnimator.ofFloat(thumbPos, clamped.toFloat()).apply {
-                duration = 190L
-                interpolator = slideInterp
+                duration = 230L
+                interpolator = springInterp
                 addUpdateListener {
                     thumbPos = it.animatedValue as Float
                     invalidate()
@@ -98,30 +129,63 @@ class SegmentedSwitchView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredH = (48f * density).toInt()
-        val h = resolveSize(desiredH, heightMeasureSpec)
-        val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, h)
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), resolveSize(desiredH, heightMeasureSpec))
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || labels.isEmpty()) return super.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-            val usableW = (width - paddingLeft - paddingRight).coerceAtLeast(1)
-            val idx = (((event.x - paddingLeft) / usableW) * labels.size)
-                .toInt()
-                .coerceIn(0, labels.lastIndex)
-            if (idx != selectedIndex) {
-                try {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                } catch (_: Throwable) {
-                }
-                setSelectedIndex(idx, animated = true)
-                onSelectedListener?.invoke(idx)
+        val count = labels.size
+        val usableW = (width - paddingLeft - paddingRight).coerceAtLeast(1).toFloat()
+        val relX = (event.x - paddingLeft).coerceIn(0f, usableW)
+        val frac = (relX / usableW) * count - 0.5f
+        val idx = ((relX / usableW) * count).toInt().coerceIn(0, labels.lastIndex)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                slideAnim?.cancel()
+                dragging = true
+                dragHoverIndex = idx
+                return true
             }
-            performClick()
-            return true
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) {
+                    thumbPos = frac.coerceIn(0f, labels.lastIndex.toFloat())
+                    if (idx != dragHoverIndex) {
+                        dragHoverIndex = idx
+                        tickHaptic()
+                    }
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                dragging = false
+                dragHoverIndex = -1
+                val changed = idx != selectedIndex
+                if (changed) tickHaptic()
+                setSelectedIndex(idx, animated = true)
+                if (changed) onSelectedListener?.invoke(idx)
+                performClick()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                dragging = false
+                dragHoverIndex = -1
+                setSelectedIndex(selectedIndex, animated = true)
+                return true
+            }
         }
-        return true
+        return super.onTouchEvent(event)
+    }
+
+    private fun tickHaptic() {
+        try {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        } catch (_: Throwable) {
+        }
     }
 
     override fun performClick(): Boolean {
@@ -144,23 +208,42 @@ class SegmentedSwitchView @JvmOverloads constructor(
         val top = paddingTop.toFloat() + 4f * density
         val right = (width - paddingRight).toFloat() - 1f * density
         val bottom = (height - paddingBottom).toFloat() - 4f * density
-        val radius = 11f * density
+        val radius = 12f * density
 
         trackRect.set(left, top, right, bottom)
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint)
         canvas.drawRoundRect(trackRect, radius, radius, strokePaint)
 
         val segW = (right - left - pad * 2f) / count
-        val tLeft = left + pad + segW * thumbPos
+        val clampedPos = thumbPos.coerceIn(-0.08f, labels.lastIndex + 0.08f)
+        val tLeft = left + pad + segW * clampedPos
+        val thumbR = 8.5f * density
         thumbRect.set(tLeft, top + pad, tLeft + segW, bottom - pad)
-        canvas.drawRoundRect(thumbRect, 8f * density, 8f * density, thumbPaint)
+        canvas.drawRoundRect(thumbRect, thumbR, thumbR, thumbPaint)
+
+        // Crisp top specular highlight + subtle spectral bottom accent line
+        canvas.drawLine(
+            thumbRect.left + thumbR,
+            thumbRect.top + 1.2f * density,
+            thumbRect.right - thumbR,
+            thumbRect.top + 1.2f * density,
+            sheenPaint
+        )
+        accentEdgePaint.shader = thumbShader
+        canvas.drawLine(
+            thumbRect.left + thumbR * 1.1f,
+            thumbRect.bottom - 1.8f * density,
+            thumbRect.right - thumbR * 1.1f,
+            thumbRect.bottom - 1.8f * density,
+            accentEdgePaint
+        )
 
         val fm = textPaint.fontMetrics
         val baseline = (top + bottom) / 2f - (fm.ascent + fm.descent) / 2f
         for (i in 0 until count) {
             val cx = left + pad + segW * (i + 0.5f)
-            val dist = kotlin.math.abs(i - thumbPos).coerceIn(0f, 1f)
-            textPaint.color = if (dist < 0.5f) textActive else textIdle
+            val closeness = (1f - abs(i - thumbPos)).coerceIn(0f, 1f)
+            textPaint.color = argb.evaluate(closeness, textIdle, textActive) as Int
             canvas.drawText(labels[i], cx, baseline, textPaint)
         }
     }

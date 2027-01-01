@@ -8,10 +8,12 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.TextView
 import java.io.File
@@ -49,13 +51,27 @@ class SpeechRecognizeActivity : Activity() {
     private var lastPartial = ""
 
     private lateinit var prefs: Prefs
+    private lateinit var cardView: View
     private lateinit var promptView: TextView
+    private lateinit var timerView: TextView
     private lateinit var statusView: TextView
     private lateinit var textView: TextView
     private lateinit var partialView: TextView
     private lateinit var tapeDeck: TapeDeckMeterView
     private lateinit var doneBtn: Button
     private lateinit var cancelBtn: Button
+    private var startMs = 0L
+
+    private val timerTick = object : Runnable {
+        override fun run() {
+            if (isDestroyed || isFinishing || !listening || finishing) return
+            val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+            val sec = elapsedMs / 1000L
+            val tenths = (elapsedMs % 1000L) / 100L
+            timerView.text = String.format(Locale.US, "%02d:%02d.%d", sec / 60L, sec % 60L, tenths)
+            ui.postDelayed(this, 100L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,13 +80,26 @@ class SpeechRecognizeActivity : Activity() {
         applyDialogWidth()
 
         prefs = Prefs(this)
+        cardView = findViewById(R.id.srCard)
         promptView = findViewById(R.id.srPrompt)
+        timerView = findViewById(R.id.srTimer)
         statusView = findViewById(R.id.srStatus)
         textView = findViewById(R.id.srText)
         partialView = findViewById(R.id.srPartial)
         tapeDeck = findViewById(R.id.srTapeDeck)
         doneBtn = findViewById(R.id.srDoneBtn)
         cancelBtn = findViewById(R.id.srCancelBtn)
+
+        cardView.alpha = 0f
+        cardView.scaleX = 0.94f
+        cardView.scaleY = 0.94f
+        cardView.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(240L)
+            .setInterpolator(OvershootInterpolator(1.1f))
+            .start()
 
         val prompt = intent?.getStringExtra(RecognizerIntent.EXTRA_PROMPT)?.takeIf { it.isNotBlank() }
         promptView.text = prompt ?: getString(R.string.sr_default_prompt)
@@ -164,11 +193,16 @@ class SpeechRecognizeActivity : Activity() {
         dcBlocker = AudioDsp.DcBlocker(16000)
         committed.setLength(0)
         lastPartial = ""
+        textView.text = ""
+        partialView.text = ""
+        partialView.visibility = View.VISIBLE
         queue.clear()
         draining.set(false)
         listening = true
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         statusView.setText(R.string.live_starting)
+        timerView.text = "00:00.0"
+        timerView.setTextColor(getColor(R.color.on_surface_subtle))
         doneBtn.isEnabled = false
 
         Engine.get().setThreads(prefs.threadCount())
@@ -190,9 +224,13 @@ class SpeechRecognizeActivity : Activity() {
                 sessionHandle = session
                 postUi {
                     if (!listening || finishing) return@postUi
-                    statusView.text = getString(R.string.live_running, chosenLang)
+                    UiMotion.swapText(statusView, getString(R.string.live_running, chosenLang))
                     doneBtn.isEnabled = true
                     tapeDeck.setMode(TapeDeckMeterView.Mode.LIVE)
+                    startMs = SystemClock.elapsedRealtime()
+                    timerView.setTextColor(getColor(R.color.accent_live))
+                    ui.removeCallbacks(timerTick)
+                    ui.postDelayed(timerTick, 100L)
                     try {
                         mic.start(::onAudioChunk)
                     } catch (t: Throwable) {
@@ -308,9 +346,10 @@ class SpeechRecognizeActivity : Activity() {
         listening = false
         doneBtn.isEnabled = false
         cancelBtn.isEnabled = false
+        ui.removeCallbacks(timerTick)
         mic.stop()
         tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
-        statusView.setText(R.string.sr_finishing)
+        UiMotion.swapText(statusView, getString(R.string.sr_finishing))
 
         val session = sessionHandle
         sessionHandle = 0L
@@ -366,6 +405,7 @@ class SpeechRecognizeActivity : Activity() {
     }
 
     private fun cleanupSessionOnly() {
+        ui.removeCallbacks(timerTick)
         mic.stop()
         tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -385,6 +425,9 @@ class SpeechRecognizeActivity : Activity() {
     }
 
     private fun showErrorAndDisableDone(message: String) {
+        ui.removeCallbacks(timerTick)
+        timerView.text = "00:00.0"
+        timerView.setTextColor(getColor(R.color.on_surface_subtle))
         tapeDeck.setMode(TapeDeckMeterView.Mode.IDLE)
         doneBtn.isEnabled = false
         statusView.text = getString(R.string.error_prefix, message)

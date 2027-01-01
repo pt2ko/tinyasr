@@ -4,7 +4,20 @@
     android:height="22dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Clean live waveform broadcast bars matching field-recorder metaphor -->
     <path
-        android:fillColor="#4ADE80"
-        android:pathData="M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z" />
+        android:fillColor="#E4E4E7"
+        android:pathData="M4,10.5 A1,1 0 0 1 6,10.5 V13.5 A1,1 0 0 1 4,13.5 Z" />
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M7.5,7.2 A1,1 0 0 1 9.5,7.2 V16.8 A1,1 0 0 1 7.5,16.8 Z" />
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M11,4.2 A1,1 0 0 1 13,4.2 V19.8 A1,1 0 0 1 11,19.8 Z" />
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M14.5,7.8 A1,1 0 0 1 16.5,7.8 V16.2 A1,1 0 0 1 14.5,16.2 Z" />
+    <path
+        android:fillColor="#E4E4E7"
+        android:pathData="M18,10.0 A1,1 0 0 1 20,10.0 V14.0 A1,1 0 0 1 18,14.0 Z" />
 </vector>

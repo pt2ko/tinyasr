@@ -4,13 +4,12 @@ Offline, on-device speech recognition rewritten in **Kotlin** for **Android 15 (
 
 No `INTERNET` permission. No accounts. Audio and transcripts never leave the device.
 
-## What's new in v3.8
+## What's new in v4.1
 
-- **Field-recorder OLED design** — stripped out neon glows, pulsing aurora orbs, and tinted rainbow tiles in favor of a flat matte black (`#000000` / `#0D0D0F`) instrument layout with crisp `1dp` hairlines, chalk-white primary actions, and a single vermilion Record accent.
-- **Purpose-built tactile controls** — replaced generic stacked buttons and static bars with `TapeDeckMeterView` (real-time scrolling waveform tape, calibrated dB ruler, and smooth file scrub bar), `ShutterButtonView` (spring-morphing Record circle / Stop square with hairline pulse), and `SegmentedSwitchView` (single-view sliding-thumb control for Decoding and Threads).
-- **Live tabular timer** — shows `MM:SS.d` tenths of a second in monospace tabular numerals during recording and Live sessions.
-- **Cleaner, modular Kotlin** — trimmed `MainActivity` from ~1,858 lines down to ~1,470 lines by extracting `Formatters` and `MainDialogs`, removing dead views/drawables, and tightening copy across the UI.
-- **Preserves v3.6–v3.7 reliability** — seamless portrait/landscape rotation with zero Activity restart, `RECOGNIZE_SPEECH` popup chooser, honest Voice Input settings dialog, optional DC filter (raw signal default), greedy Live/dictation decoding, one-by-one model deletion, and persistent signing keystore caching in GitHub Actions.
+- **Hardened system voice recognition (`TinyAsrRecognitionService`)** — serializes sessions cleanly to eliminate `AudioRecord` / native handle races on rapid restarts, moves float conversion and native decoding off the urgent mic thread onto a bounded queue, emits full combined `committed + partial` streaming updates, falls back to trailing partial speech on stop, and guards callbacks against disconnected clients.
+- **Cleaner live & transcript state** — active Live sessions no longer show the idle record hint while listening, empty results never overwrite preferences with placeholder text, placeholder ink stays subtly muted while transcripts pop in crisp chalk-white, and word count now displays in a matching sapphire telemetry badge.
+- **Polished animations & battery discipline** — `SpectralBarView`, `TapeDeckMeterView`, and `ShutterButtonView` now pause immediately on `onWindowVisibilityChanged` when backgrounded or locked; `UiMotion.flashButtonCheck` safely cancels on destroy and skips detached views; and `SpeechRecognizeActivity` resets its timer cleanly on error and restores partial view visibility on retry.
+- **Final OLED studio finish** — builds on v4.0's pure `#000000` anodized surfaces, luminous spectral gradients, calibrated acoustic waveform meter, gradient shutter dome, tactile drag-scrubbing segmented switches, zero `INTERNET` permission, one-by-one model removal, and persistent signing keystore caching.
 
 ## Repository layout
 
